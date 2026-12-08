@@ -365,16 +365,33 @@ impl OutputConverter {
     }
 }
 
+/// Bumped each time the listener picks a different output, so an open stream
+/// can tell that it is playing to the wrong one.
+static CHOICE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The output the listener picked, by name. `None` follows the system default.
 static CHOSEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Chooses where sound goes the next time the output opens. `None` or an empty
 /// name follows the system default.
 pub fn choose_output(name: Option<String>) {
-    *CHOSEN
+    let mut chosen = CHOSEN
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-        name.filter(|name| !name.trim().is_empty());
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if replace_choice(&mut chosen, name) {
+        CHOICE.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// Stores the name, treating an empty one as the system default. Whether the
+/// choice actually changed.
+fn replace_choice(chosen: &mut Option<String>, name: Option<String>) -> bool {
+    let name = name.filter(|name| !name.trim().is_empty());
+    if *chosen == name {
+        return false;
+    }
+    *chosen = name;
+    true
 }
 
 /// The name chosen, or empty for the system default.
@@ -444,6 +461,8 @@ struct Playback {
     clear_requested: Arc<AtomicBool>,
     playing: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
+    /// Which choice of output this stream was opened for.
+    choice: u64,
 }
 
 enum AudioOpenError {
@@ -499,6 +518,11 @@ impl CpalSink {
         matches!(self, Self::Ready(playback) if playback.failed.load(Ordering::Acquire))
     }
 
+    /// The listener picked another output after this stream was opened.
+    fn output_changed(&self) -> bool {
+        matches!(self, Self::Ready(playback) if playback.choice != CHOICE.load(Ordering::Acquire))
+    }
+
     fn recovery_retryable(&self) -> bool {
         match self {
             Self::Ready(playback) => playback.failed.load(Ordering::Acquire),
@@ -521,7 +545,10 @@ impl CpalSink {
 
     fn start_before(&mut self, deadline: Instant) -> SinkResult<()> {
         let should_reopen = match self {
-            Self::Ready(playback) => playback.failed.load(Ordering::Acquire),
+            Self::Ready(playback) => {
+                playback.failed.load(Ordering::Acquire)
+                    || playback.choice != CHOICE.load(Ordering::Acquire)
+            }
             Self::Failed(error) => error.retryable(),
             Self::Reopening => unreachable!(),
         };
@@ -578,6 +605,8 @@ impl CpalSink {
 
 impl Playback {
     fn open() -> Result<Self, AudioOpenError> {
+        // Read before the device is looked up, so a pick made meanwhile reopens.
+        let choice = CHOICE.load(Ordering::Acquire);
         let device = chosen_device().ok_or_else(|| {
             AudioOpenError::Connection("no default audio output is available".to_owned())
         })?;
@@ -664,6 +693,7 @@ impl Playback {
             clear_requested,
             playing,
             failed,
+            choice,
         })
     }
 }
@@ -716,6 +746,10 @@ impl Sink for CpalSink {
     }
 
     fn write(&mut self, packet: AudioPacket, converter: &mut Converter) -> SinkResult<()> {
+        // A new output was picked: move to it now, not at the next pause.
+        if self.output_changed() {
+            self.recover_output()?;
+        }
         if self.stream_failed() {
             self.recover_stream_failure()?;
         }
@@ -744,7 +778,7 @@ mod tests {
 
     use super::{
         AudioOpenError, OutputConverter, map_output_channels, open, playback_buffer,
-        queue_capacity, recover_failed_write, retry_recovery, select_output_config,
+        queue_capacity, recover_failed_write, replace_choice, retry_recovery, select_output_config,
         wait_until_cleared,
     };
 
@@ -790,6 +824,18 @@ mod tests {
     #[test]
     fn playback_buffer_holds_150_milliseconds() {
         assert_eq!(queue_capacity(44_100, 2).unwrap(), 13_230);
+    }
+
+    #[test]
+    fn picking_another_output_is_a_change_and_picking_the_same_one_is_not() {
+        let mut chosen = None;
+        assert!(replace_choice(&mut chosen, Some("Headphones".into())));
+        assert_eq!(chosen.as_deref(), Some("Headphones"));
+        assert!(!replace_choice(&mut chosen, Some("Headphones".into())));
+        // An empty name is the system default.
+        assert!(replace_choice(&mut chosen, Some("  ".into())));
+        assert_eq!(chosen, None);
+        assert!(!replace_choice(&mut chosen, None));
     }
 
     #[test]

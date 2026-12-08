@@ -42,23 +42,32 @@ const MONTHS: &[Month] = &[
         days: &[
             Day {
                 date: "Dec 9, 2026",
-                releases: &[Release {
-                    version: "0.8.96",
-                    notes: &[
-                        Note(
-                            New,
-                            "Songs Spotify finds by their lyrics are labelled “Lyrics match” in search. Type a line you remember.",
-                        ),
-                        Note(
-                            Better,
-                            "Voice play keeps listening a moment after you let go, so the last word isn’t cut off, and adds quiet around your words for a more accurate result.",
-                        ),
-                        Note(
-                            Better,
-                            "Output device is now a tidy list that fits any number of devices.",
-                        ),
-                    ],
-                }],
+                releases: &[
+                    Release {
+                        version: "0.8.97",
+                        notes: &[Note(
+                            Fixed,
+                            "Changing the output device takes effect right away, even mid-song. No restart needed.",
+                        )],
+                    },
+                    Release {
+                        version: "0.8.96",
+                        notes: &[
+                            Note(
+                                New,
+                                "Songs Spotify finds by their lyrics are labelled “Lyrics match” in search. Type a line you remember.",
+                            ),
+                            Note(
+                                Better,
+                                "Voice play keeps listening a moment after you let go, so the last word isn’t cut off, and adds quiet around your words for a more accurate result.",
+                            ),
+                            Note(
+                                Better,
+                                "Output device is now a tidy list that fits any number of devices.",
+                            ),
+                        ],
+                    },
+                ],
             },
             Day {
                 date: "Dec 8, 2026",
