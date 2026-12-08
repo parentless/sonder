@@ -317,7 +317,7 @@ impl VoicePlay {
         let Some(recording) = self.recording.take() else {
             return;
         };
-        sounds::play(sounds::Sound::Stop);
+        // The stop tone plays when the microphone closes, after the tail.
         self.phase = Phase::Working("Listening…".into());
         let released = std::time::Instant::now();
         self.stage = Stage::Working {
@@ -357,7 +357,7 @@ impl VoicePlay {
                 let worker =
                     worker.ok_or_else(|| SharedString::from("Speech to text was not running."))?;
                 let transcript = worker
-                    .finish(samples, transcribe::prompt(&names))
+                    .finish(capture::padded(&samples), transcribe::prompt(&names))
                     .recv()
                     .await
                     .map_err(|_| SharedString::from("Speech to text stopped unexpectedly."))?

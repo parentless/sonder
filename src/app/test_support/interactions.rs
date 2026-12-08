@@ -414,6 +414,7 @@ fn the_dropdown_asks_spotify_after_a_pause_and_opens_a_result() {
             tracks: vec![],
             albums: vec![],
             top: None,
+            lyric_matches: Default::default(),
         }))
         .unwrap();
     fixture.cx.run_until_parked();
@@ -446,6 +447,7 @@ fn only_spotify_songs_in_the_dropdown_get_a_heart_that_likes_without_playing() {
             albums: vec![],
             tracks: vec![track(100)],
             top: None,
+            lyric_matches: Default::default(),
         }))
         .unwrap();
     fixture.cx.run_until_parked();
@@ -1556,6 +1558,7 @@ fn repeating_the_same_search_does_not_ask_spotify_again() {
             tracks: vec![credited_track()],
             albums: vec![],
             top: None,
+            lyric_matches: Default::default(),
         }))
         .unwrap();
     fixture.update(|_, _| {});
@@ -1595,6 +1598,7 @@ fn search_track_album_links_use_loaded_metadata_without_searching_again() {
             tracks: vec![credited_track()],
             albums: vec![],
             top: None,
+            lyric_matches: Default::default(),
         }))
         .unwrap();
     fixture.update(|_, _| {});
@@ -3627,6 +3631,35 @@ fn shuffle_toggle_is_lightweight_and_preserves_transport_bounds_and_playback() {
 }
 
 #[test]
+fn a_song_found_by_its_lyrics_is_labelled_on_the_search_page() {
+    let mut fixture = Fixture::new(false);
+    fixture.update(|window, cx| {
+        window.click("search-input", cx);
+        window.input("is this the real life", cx);
+        window.press("enter", cx);
+    });
+    let BackendCommand::SearchCatalog { respond, .. } =
+        fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("search request")
+    };
+    respond
+        .send(Ok(model::CatalogSearchResults {
+            artists: vec![],
+            tracks: vec![track(0), track(1)],
+            albums: vec![],
+            top: None,
+            lyric_matches: [track(0).source_id].into(),
+        }))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        assert!(window.try_find(("track-lyrics-match", 0usize)).is_some());
+        assert!(window.try_find(("track-lyrics-match", 1usize)).is_none());
+    });
+}
+
+#[test]
 fn search_places_artists_above_tracks_and_opens_the_selected_artist() {
     let mut fixture = Fixture::new(false);
     fixture.update(|window, cx| {
@@ -3652,6 +3685,7 @@ fn search_places_artists_above_tracks_and_opens_the_selected_artist() {
             tracks: vec![track(0)],
             albums: vec![],
             top: None,
+            lyric_matches: Default::default(),
         }))
         .unwrap();
     fixture.update(|_, _| {});
@@ -3696,6 +3730,7 @@ fn search_filters_narrow_results_and_the_top_result_opens_its_artist() {
             tracks: vec![track(0)],
             albums: vec![],
             top: None,
+            lyric_matches: Default::default(),
         }))
         .unwrap();
     fixture.update(|_, _| {});

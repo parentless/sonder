@@ -22,28 +22,36 @@ pub(super) enum ToolbarEvent {
 const LIVE_SEARCH_PAUSE: Duration = Duration::from_millis(220);
 const LIVE_SEARCH_MIN_CHARS: usize = 3;
 
+/// The label on a song Spotify found by its lyrics.
+const LYRICS_TAG: &str = "Lyrics match";
+
 /// One Spotify answer offered under "On Spotify".
 #[derive(Clone)]
 enum LiveResult {
     Artist(model::Artist),
     Album(model::Album),
-    Track(model::Track),
+    /// A song, and whether Spotify found it by its lyrics.
+    Track(model::Track, bool),
 }
 
 impl LiveResult {
     /// The few best matches: one artist, two albums, two songs.
     fn pick(results: model::CatalogSearchResults) -> Vec<Self> {
         let top = results.top.clone();
+        let lyric_matches = results.lyric_matches.clone();
         let mut live = Vec::new();
         live.extend(results.artists.into_iter().take(1).map(Self::Artist));
         live.extend(results.albums.into_iter().take(2).map(Self::Album));
-        live.extend(results.tracks.into_iter().take(2).map(Self::Track));
+        live.extend(results.tracks.into_iter().take(2).map(|track| {
+            let lyrics = lyric_matches.contains(&track.source_id);
+            Self::Track(track, lyrics)
+        }));
         // Spotify's own pick for this listener goes first.
         if let Some(top) = top
             && let Some(index) = live.iter().position(|found| match (found, &top) {
                 (Self::Artist(artist), model::SearchTop::Artist(id)) => artist.source_id == *id,
                 (Self::Album(album), model::SearchTop::Album(id)) => album.source_id == *id,
-                (Self::Track(track), model::SearchTop::Track(id)) => track.source_id == *id,
+                (Self::Track(track, _), model::SearchTop::Track(id)) => track.source_id == *id,
                 _ => false,
             })
         {
@@ -76,10 +84,10 @@ impl LiveResult {
                 icon: CadenceIcon::MusicNote,
                 round: false,
             },
-            Self::Track(track) => LiveParts {
+            Self::Track(track, lyrics) => LiveParts {
                 title: track.title.clone(),
                 detail: track.artist.clone(),
-                tag: "Song",
+                tag: if *lyrics { LYRICS_TAG } else { "Song" },
                 artwork_url: track.artwork_url.clone(),
                 icon: CadenceIcon::MusicNote,
                 round: false,
@@ -191,7 +199,7 @@ impl Toolbar {
             if this
                 .live
                 .iter()
-                .any(|found| matches!(found, LiveResult::Track(_)))
+                .any(|found| matches!(found, LiveResult::Track(..)))
             {
                 cx.notify();
             }
@@ -263,6 +271,7 @@ impl Toolbar {
             // Not in Liked Songs, so its heart shows empty.
             tracks: vec![test_support::track(100)],
             top: None,
+            lyric_matches: Default::default(),
         });
         self.search_row = true;
         self.suggestion_selection = Some(1);
@@ -425,7 +434,7 @@ impl Toolbar {
                 spotify_uri: album.spotify_uri,
                 artwork_url: album.artwork_url,
             })),
-            LiveResult::Track(track) => self.player.update(cx, |player, cx| {
+            LiveResult::Track(track, _) => self.player.update(cx, |player, cx| {
                 player.play_context(vec![track], 0, cx);
             }),
         }
@@ -495,6 +504,25 @@ impl Toolbar {
             )
             .child(match like {
                 // A heart already says "Song", so it takes the label's place.
+                // The lyrics pill still shows, beside it.
+                Some(like) if tag == LYRICS_TAG => h_flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.control))
+                            .text_size(px(11.))
+                            .text_color(rgb(palette.text_muted))
+                            .child(tag),
+                    )
+                    .child(like)
+                    .into_any_element(),
                 Some(like) => like,
                 None => div()
                     .flex_none()
@@ -684,7 +712,9 @@ impl Toolbar {
                 let parts = found.parts();
                 let selected = self.suggestion_selection == Some(self.suggestions.len() + index);
                 let like = match found {
-                    LiveResult::Track(track) => Some(self.like_button(palette, index, track, cx)),
+                    LiveResult::Track(track, _) => {
+                        Some(self.like_button(palette, index, track, cx))
+                    }
                     _ => None,
                 };
                 group = group.child(

@@ -28,6 +28,13 @@ pub(crate) const MIN_SECONDS: f32 = 0.45;
 /// The start tone is still sounding when recording begins; this much of the
 /// beginning is dropped so the tone is not heard as speech.
 pub(crate) const TONE_MS: u32 = 170;
+/// Keeps listening this long after the key comes up. People let go a moment
+/// before the last syllable has finished.
+pub(crate) const TAIL_MS: u64 = 300;
+/// Silence added before and after the speech when it is handed to the model.
+/// Whisper decodes short clips noticeably better with a little quiet around
+/// the words than when speech starts on the first sample.
+const PAD_MS: usize = 250;
 /// Quieter than this on average is silence, not speech.
 const SILENCE_RMS: f32 = 0.004;
 
@@ -106,18 +113,28 @@ fn record(stopped: &std::sync::mpsc::Receiver<()>, level: &Arc<AtomicU32>) -> Re
     stream.play().context("could not start the microphone")?;
 
     let started = Instant::now();
-    loop {
+    // Whether the listener let go, as opposed to the time limit or the
+    // recording being thrown away.
+    let released = loop {
         match stopped.recv_timeout(Duration::from_millis(10)) {
-            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(()) => break true,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break false,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if started.elapsed() >= Duration::from_secs(MAX_SECONDS) {
-                    break;
+                    break false;
                 }
             }
         }
+    };
+    if released {
+        thread::sleep(Duration::from_millis(TAIL_MS));
     }
     // Closing the stream turns the microphone off before anything is processed.
     drop(stream);
+    // After the microphone is off, so the tone is never heard as speech.
+    if released {
+        super::sounds::play(super::sounds::Sound::Stop);
+    }
     let samples = std::mem::take(&mut *heard.lock().unwrap_or_else(|error| error.into_inner()));
     Ok(prepare(&samples, rate))
 }
@@ -176,6 +193,16 @@ fn level_of(rms: f32) -> f32 {
 pub(crate) fn prepare(mono: &[f32], rate: u32) -> Vec<f32> {
     let skip = (rate as usize * TONE_MS as usize / 1000).min(mono.len());
     resample(&mono[skip..], rate, MODEL_RATE)
+}
+
+/// The speech with a little silence on both sides, as the model likes it.
+pub(crate) fn padded(speech: &[f32]) -> Vec<f32> {
+    let pad = MODEL_RATE as usize * PAD_MS / 1000;
+    let mut out = Vec::with_capacity(speech.len() + pad * 2);
+    out.resize(pad, 0.);
+    out.extend_from_slice(speech);
+    out.resize(out.len() + pad, 0.);
+    out
 }
 
 /// Averages each stretch of input into one output sample. That is a crude
@@ -261,6 +288,15 @@ mod tests {
         assert!(level_of(0.003) < 0.2);
         assert!((0.4..=1.).contains(&level_of(0.05)));
         assert_eq!(level_of(1.), 1.);
+    }
+
+    #[test]
+    fn speech_is_padded_with_quiet_on_both_sides() {
+        let out = padded(&[0.5; 1000]);
+        assert_eq!(out.len(), 1000 + 2 * 4000);
+        assert!(out[..4000].iter().all(|sample| *sample == 0.));
+        assert!(out[4000..5000].iter().all(|sample| *sample == 0.5));
+        assert!(out[5000..].iter().all(|sample| *sample == 0.));
     }
 
     #[test]

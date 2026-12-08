@@ -358,6 +358,9 @@ pub struct CatalogSearchResults {
     pub tracks: Vec<Track>,
     /// Spotify's own pick for this listener, when it names one.
     pub top: Option<SearchTop>,
+    /// Ids of songs Spotify found because their lyrics matched the words, not
+    /// their title or artist.
+    pub lyric_matches: std::collections::HashSet<String>,
 }
 
 /// What happens when the queue or a song reaches its end.

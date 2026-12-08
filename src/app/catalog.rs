@@ -55,6 +55,8 @@ pub(super) struct SearchPage {
     /// new search starts back at the top.
     results_query: SharedString,
     tracks: Arc<[model::Track]>,
+    /// Songs Spotify found by their lyrics.
+    lyric_matches: Arc<std::collections::HashSet<String>>,
     albums: Arc<[model::Album]>,
     artists: Arc<[model::Artist]>,
     /// What Spotify features first for this listener.
@@ -82,6 +84,7 @@ impl SearchPage {
             query: String::new(),
             results_query: SharedString::default(),
             tracks: Arc::default(),
+            lyric_matches: Arc::default(),
             albums: Arc::default(),
             artists: Arc::default(),
             top: None,
@@ -144,6 +147,7 @@ impl SearchPage {
                         results.tracks.truncate(model::SEARCH_TRACK_LIMIT);
                         page.results_query = query.into();
                         page.tracks = results.tracks.into();
+                        page.lyric_matches = Arc::new(results.lyric_matches);
                         page.albums = results.albums.into();
                         page.artists = results.artists.into();
                         page.top = results.top;
@@ -175,6 +179,7 @@ impl SearchPage {
         self.track_list.update(cx, |list, cx| list.clear(cx));
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.tracks = Arc::default();
+        self.lyric_matches = Arc::default();
         self.albums = Arc::default();
         self.artists = Arc::default();
         self.top = None;
@@ -2087,6 +2092,7 @@ impl Render for SearchPage {
                 albums = albums.child(self.album_card(index, card_width(album_columns), cx));
             }
             self.track_list.update(cx, |list, cx| {
+                list.set_lyric_matches(self.lyric_matches.clone(), cx);
                 list.show(
                     (ElementId::from("search-tracks"), self.results_query.clone()),
                     self.tracks.clone(),

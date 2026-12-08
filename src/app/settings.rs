@@ -234,9 +234,27 @@ impl Settings {
         this
     }
 
+    /// Lists these outputs and scrolls to Playback, for the screenshot tests.
+    #[cfg(test)]
+    pub(super) fn show_playback_with(
+        &mut self,
+        outputs: Vec<String>,
+        down: f32,
+        cx: &mut Context<Self>,
+    ) {
+        self.outputs = outputs;
+        self.scroll
+            .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-down)));
+        cx.notify();
+    }
+
     /// Reads the machine's audio outputs off the UI thread; listing them can
     /// take a moment and a device may have been plugged in since last time.
     fn refresh_outputs(&mut self, cx: &mut Context<Self>) {
+        // Tests must not depend on the sound hardware of the machine.
+        if cfg!(test) {
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let names = cx
                 .background_executor()
@@ -1156,26 +1174,54 @@ impl Settings {
                                                 .pt_5()
                                                 .border_t_1()
                                                 .border_color(rgb(palette.border))
-                                                .child(Self::playback_setting_row(
+                                                .child(Self::playback_setting_stack(
                                                     palette,
                                                     "Output device",
                                                     "Where Sonder plays. Takes effect the next time playback starts. If the device is unplugged, Sonder uses the system default.",
-                                                    div().flex().flex_wrap().gap_2().children(
+                                                    v_flex().w_full().gap_1().children(
                                                         std::iter::once((String::new(), "System default".to_owned()))
                                                             .chain(output_choices.iter().map(|name| (name.clone(), name.clone())))
                                                             .enumerate()
                                                             .map(|(index, (value, label))| {
-                                                                components::pill(
-                                                                    palette,
-                                                                    ("settings-output-device", index),
-                                                                    label,
-                                                                    value == output_device,
-                                                                )
-                                                                .test_support()
-                                                                .h_9()
-                                                                .on_click(cx.listener(move |_, _, _, cx| {
-                                                                    cx.emit(SettingsEvent::SetOutputDevice(value.clone()));
-                                                                }))
+                                                                let selected = value == output_device;
+                                                                div()
+                                                                    .id(("settings-output-device", index))
+                                                                    .test_support()
+                                                                    .w_full()
+                                                                    .h_9()
+                                                                    .px_3()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_between()
+                                                                    .gap_2()
+                                                                    .rounded_lg()
+                                                                    .cursor_pointer()
+                                                                    .when(selected, |row| row.bg(rgb(palette.control)))
+                                                                    .hover(move |style| style.bg(rgb(palette.control_hover)))
+                                                                    .child(
+                                                                        div()
+                                                                            .flex_1()
+                                                                            .min_w_0()
+                                                                            .truncate()
+                                                                            .text_size(tokens::BODY_TEXT)
+                                                                            .font_weight(if selected {
+                                                                                gpui_kit::FontWeight::SEMIBOLD
+                                                                            } else {
+                                                                                gpui_kit::FontWeight::NORMAL
+                                                                            })
+                                                                            .text_color(rgb(palette.text_primary))
+                                                                            .child(label),
+                                                                    )
+                                                                    .when(selected, |row| {
+                                                                        row.child(components::icon(
+                                                                            CadenceIcon::Check,
+                                                                            gpui_kit::rems(1.),
+                                                                            palette.text_primary,
+                                                                        ))
+                                                                    })
+                                                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                                                        cx.emit(SettingsEvent::SetOutputDevice(value.clone()));
+                                                                    }))
                                                             }),
                                                     ),
                                                 )),
@@ -2001,6 +2047,38 @@ impl Settings {
                     .text_color(rgb(palette.text_muted))
                     .child(detail),
             )
+    }
+
+    /// A setting whose choices are too many or too wide for the side column:
+    /// the text on top, the choices under it across the whole card.
+    fn playback_setting_stack(
+        palette: CadencePalette,
+        title: &'static str,
+        description: &'static str,
+        field: impl IntoElement,
+    ) -> Div {
+        v_flex()
+            .w_full()
+            .gap_3()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(rgb(palette.text))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(tokens::BODY_TEXT)
+                            .line_height(relative(1.45))
+                            .text_color(rgb(palette.text_muted))
+                            .child(description),
+                    ),
+            )
+            .child(div().w_full().min_w_0().child(field))
     }
 
     fn playback_setting_row(

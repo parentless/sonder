@@ -236,6 +236,8 @@ pub(super) struct TrackRow {
     /// The plays shown where the album would be: `Some` turns the column on,
     /// and holds nothing until Spotify has said.
     plays: Option<Option<u64>>,
+    /// Spotify found this song by its words, not its title or artist.
+    lyrics: bool,
     current: bool,
     playing: bool,
     on_toggle_playback: Option<RowCallback>,
@@ -272,6 +274,7 @@ impl TrackRow {
             dense: false,
             hide_artwork: false,
             plays: None,
+            lyrics: false,
             current: false,
             playing: false,
             on_toggle_playback: None,
@@ -300,6 +303,11 @@ impl TrackRow {
 
     pub(super) fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
+        self
+    }
+
+    pub(super) fn lyrics(mut self, lyrics: bool) -> Self {
+        self.lyrics = lyrics;
         self
     }
 
@@ -663,7 +671,24 @@ impl RenderOnce for TrackRow {
                                     .text_color(rgb(palette.text_muted))
                                     .child(artists),
                             ),
-                    ),
+                    )
+                    .when(self.lyrics, |title| {
+                        title.child(
+                            div()
+                                .id(("track-lyrics-match", index))
+                                .test_support()
+                                .flex_none()
+                                .px(px(8.))
+                                .py(px(2.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(palette.border))
+                                .bg(rgb(palette.control))
+                                .text_size(px(11.))
+                                .text_color(rgb(palette.text_muted))
+                                .child("Lyrics match"),
+                        )
+                    }),
             )
             .when(!self.compact, |row| {
                 row.child(

@@ -30,6 +30,8 @@ pub(super) struct TrackList {
     /// Where the album column would be, plays are counted instead.
     plays_column: bool,
     plays: model::TrackPlays,
+    /// Songs Spotify found by their lyrics.
+    lyric_matches: Arc<std::collections::HashSet<String>>,
     playlist_context: Option<(model::Playlist, Option<u32>)>,
     scroll: gpui_kit::UniformListScrollHandle,
     hover: components::HoverHighlight,
@@ -66,6 +68,7 @@ impl TrackList {
             hide_header: false,
             plays_column: false,
             plays: Arc::default(),
+            lyric_matches: Arc::default(),
             playlist_context: None,
             scroll: gpui_kit::UniformListScrollHandle::new(),
             hover: components::HoverHighlight::default(),
@@ -109,6 +112,18 @@ impl TrackList {
     pub(super) fn set_plays(&mut self, plays: model::TrackPlays, cx: &mut Context<Self>) {
         if !Arc::ptr_eq(&self.plays, &plays) {
             self.plays = plays;
+            cx.notify();
+        }
+    }
+
+    /// The songs to label "Lyrics match", by song id.
+    pub(super) fn set_lyric_matches(
+        &mut self,
+        matches: Arc<std::collections::HashSet<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        if !Arc::ptr_eq(&self.lyric_matches, &matches) {
+            self.lyric_matches = matches;
             cx.notify();
         }
     }
@@ -216,6 +231,7 @@ impl TrackList {
 
     pub(super) fn clear(&mut self, cx: &mut Context<Self>) {
         self.plays = Arc::default();
+        self.lyric_matches = Arc::default();
         self.playlist_tracks = None;
         self.tracks = Arc::default();
         self.placeholder_rows = 0;
@@ -323,6 +339,7 @@ impl TrackList {
         });
         let like_track = track.clone();
         let plays_key = track.source_id.clone();
+        let lyrics = self.lyric_matches.contains(&plays_key);
         let striped = !self.queue_mode && index % 2 == 1 && {
             let preferences = services::AppServices::preferences(cx);
             preferences.striped_rows && (!self.plain_rows || preferences.striped_lists)
@@ -345,6 +362,7 @@ impl TrackList {
             })
             .dense(self.inline_rows)
             .hide_artwork(self.current_album_id.is_some())
+            .lyrics(lyrics)
             .plays(
                 self.plays_column
                     .then(|| self.plays.get(&plays_key).copied()),

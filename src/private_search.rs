@@ -222,11 +222,20 @@ fn parse(body: &Value) -> Result<CatalogSearchResults> {
         })
         .collect();
     let top = top_result(body);
+    let lyric_matches = items(body, "tracksV2")
+        .filter(|item| {
+            item.get("matchedFields")
+                .and_then(Value::as_array)
+                .is_some_and(|fields| fields.iter().any(|field| field.as_str() == Some("LYRICS")))
+        })
+        .filter_map(|item| id_of(item.pointer("/item/data/uri")?.as_str()?))
+        .collect();
     let mut results = CatalogSearchResults {
         artists,
         albums,
         tracks,
         top: None,
+        lyric_matches,
     };
     if let Some(top) = top {
         results.top = lead_with(&mut results, top);
@@ -296,7 +305,8 @@ mod tests {
                         "coverArt": {"sources": [
                             {"width": 64, "height": 64, "url": "https://i/64"},
                             {"width": 640, "height": 640, "url": "https://i/640"},
-                            {"width": 300, "height": 300, "url": "https://i/300"}]}}}}},
+                            {"width": 300, "height": 300, "url": "https://i/300"}]}}}},
+                    "matchedFields": ["LYRICS"]},
                 {"item": {"__typename": "TrackResponseWrapper", "data": {
                     "__typename": "Track", "uri": "spotify:track:gone", "name": "Gone",
                     "duration": {"totalMilliseconds": 1000},
@@ -314,6 +324,13 @@ mod tests {
                 "profile": {"name": "Queen"},
                 "visuals": {"avatarImage": {"sources": [{"width": 160, "url": "https://p/160"}]}}}}]}
         }}})
+    }
+
+    #[test]
+    fn a_song_found_by_its_lyrics_is_marked() {
+        let results = parse(&answer()).unwrap();
+        assert!(results.lyric_matches.contains("2JiDi0qAXsPwhPqA2qaKGt"));
+        assert_eq!(results.lyric_matches.len(), 1);
     }
 
     #[test]

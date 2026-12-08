@@ -54,6 +54,7 @@ enum Scene {
     ArtistZoomLarge,
     Settings,
     SettingsAutoplayOff,
+    SettingsPlayback,
     SettingsCache,
     SettingsVoice,
     SettingsAudio,
@@ -142,6 +143,7 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("settings-audio", Scene::SettingsAudio),
         ("settings-audio-shaped", Scene::SettingsAudioShaped),
         ("settings-autoplay-off", Scene::SettingsAutoplayOff),
+        ("settings-playback", Scene::SettingsPlayback),
         ("local-files", Scene::LocalFiles),
         ("local-files-link-empty", Scene::LinkEmpty),
         ("local-files-link-found", Scene::LinkFound),
@@ -557,6 +559,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                 }
                 Scene::Settings
                 | Scene::SettingsAutoplayOff
+                | Scene::SettingsPlayback
                 | Scene::SettingsCache
                 | Scene::SettingsVoice
                 | Scene::SettingsAudio
@@ -572,6 +575,28 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                             false,
                             cx,
                         );
+                    }
+                    if matches!(scene, Scene::SettingsPlayback) {
+                        workspace.settings.update(cx, |settings, cx| {
+                            settings.show_playback_with(
+                                vec![
+                                    "Speakers (Realtek High Definition Audio)".into(),
+                                    "Headphones (WH-1000XM5 Hands-Free AG Audio)".into(),
+                                    "DELL U2723QE (NVIDIA High Definition Audio)".into(),
+                                    "Line 1 (Virtual Audio Cable)".into(),
+                                    "Speakers (USB Audio DAC)".into(),
+                                    "Realtek HD Audio 2nd output".into(),
+                                    "OBS Virtual Output".into(),
+                                    "Bluetooth Speaker (JBL Flip 6 Stereo)".into(),
+                                    "CABLE Input (VB-Audio Virtual Cable)".into(),
+                                    "Focusrite USB Audio".into(),
+                                    "Digital Audio (S/PDIF) (High Definition Audio Device)".into(),
+                                    "A deliberately very long output device name that no sane driver would ever report but a stress test should still survive".into(),
+                                ],
+                                1000.,
+                                cx,
+                            )
+                        });
                     }
                     if matches!(scene, Scene::SettingsAutoplayOff) {
                         services::AppServices::set_autoplay(false, cx)

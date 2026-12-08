@@ -179,6 +179,8 @@ pub(super) fn gallery_results() -> model::CatalogSearchResults {
         .collect(),
         tracks: (0..10).map(track).collect(),
         top: None,
+        // The first song was found by its words.
+        lyric_matches: [track(0).source_id].into(),
     }
 }
 

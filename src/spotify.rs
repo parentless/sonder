@@ -747,6 +747,7 @@ impl Spotify {
                         .filter_map(convert_simplified_album)
                         .collect(),
                     top: None,
+                    lyric_matches: Default::default(),
                 })
             })
             .await?;
