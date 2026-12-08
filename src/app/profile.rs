@@ -480,25 +480,31 @@ impl Render for ProfilePage {
             (None, false, false) => skeleton(palette, compact).into_any_element(),
         };
 
-        div().size_full().flex().justify_center().child(
-            div()
-                .id("profile-page")
-                .test_support()
-                .h_full()
-                .w_full()
-                .max_w(Rems(72.))
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .justify_center()
+            .child(
+                div().relative().h_full().w_full().max_w(Rems(72.)).child(
                     div()
-                        .w_full()
-                        .px_8()
-                        .pt_6()
-                        .pb(Rems(3.5))
-                        .child(rise(header, "profile-header", arrival, 0, cx))
-                        .child(body),
+                        .id("profile-page")
+                        .test_support()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(
+                            div()
+                                .w_full()
+                                .px_8()
+                                .pt_6()
+                                .pb(Rems(3.5))
+                                .child(rise(header, "profile-header", arrival, 0, cx))
+                                .child(body),
+                        ),
                 ),
-        )
+            )
+            .child(components::scrollbar(&self.scroll))
     }
 }
 

@@ -819,15 +819,21 @@ impl Render for ReviewList {
             .child(self.header(palette))
             .child(
                 div()
-                    .id("review-scroll")
-                    .test_support()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .pr(px(16.))
-                    .children(rows)
-                    .children(finish),
+                    .child(
+                        div()
+                            .id("review-scroll")
+                            .test_support()
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .pr(px(16.))
+                            .children(rows)
+                            .children(finish),
+                    )
+                    .child(components::scrollbar(&self.scroll)),
             )
     }
 }

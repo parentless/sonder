@@ -446,20 +446,22 @@ impl LyricsPane {
             };
             let age = self.ripple_age(true, window, cx);
             return div()
-                .id("lyrics-scroll")
+                .relative()
                 .size_full()
-                .overflow_y_scroll()
-                .children(
-                    lyrics
-                        .lines
-                        .iter()
-                        .take(MAX_LINES)
-                        .enumerate()
-                        .map(|(index, line)| {
-                            let strength = 0.85 * Self::arrival(age, index);
-                            self.line(index, line, scale.near, strength, look, cx)
-                        }),
+                .child(
+                    div()
+                        .id("lyrics-scroll")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .children(lyrics.lines.iter().take(MAX_LINES).enumerate().map(
+                            |(index, line)| {
+                                let strength = 0.85 * Self::arrival(age, index);
+                                self.line(index, line, scale.near, strength, look, cx)
+                            },
+                        )),
                 )
+                .child(components::scrollbar(&self.scroll))
                 .into_any_element();
         }
         self.synced_body(lyrics, current, scale, palette, window, cx)
@@ -577,14 +579,20 @@ impl LyricsPane {
         // Room below, so the last lines can still rise to the centre.
         children.push(div().h(relative(0.7)).flex_none().into_any_element());
         div()
-            .id("lyrics-scroll")
+            .relative()
             .size_full()
-            .flex()
-            .flex_col()
-            .track_scroll(&self.scroll)
-            .overflow_y_scroll()
-            .opacity(if shown { 1. } else { 0. })
-            .children(children)
+            .child(
+                div()
+                    .id("lyrics-scroll")
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .track_scroll(&self.scroll)
+                    .overflow_y_scroll()
+                    .opacity(if shown { 1. } else { 0. })
+                    .children(children),
+            )
+            .child(components::scrollbar(&self.scroll))
             .into_any_element()
     }
 

@@ -44,6 +44,13 @@ const MONTHS: &[Month] = &[
                 date: "Dec 9, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.98",
+                        notes: &[Note(
+                            New,
+                            "Every page that scrolls now has a scrollbar: Home, Settings, What’s new, Profile, Lyrics, the sidebar playlists and more.",
+                        )],
+                    },
+                    Release {
                         version: "0.8.97",
                         notes: &[Note(
                             Fixed,
@@ -1578,71 +1585,86 @@ impl Render for WhatsNewPage {
                     )
                 })
         });
-        div().size_full().flex().justify_center().child(
-            div()
-                .id("whats-new-page")
-                .h_full()
-                .w_full()
-                .max_w(tokens::SETTINGS_MAX_WIDTH)
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(
-                    div()
-                        .w_full()
-                        .px_10()
-                        .pt_7()
-                        .pb_16()
-                        .child(
-                            div()
-                                .mb_5()
-                                .text_size(tokens::BODY_TEXT)
-                                .text_color(rgb(palette.text_muted))
-                                .child("Everything added to Sonder, newest first."),
-                        )
-                        .child(
-                            div()
-                                .mb_6()
-                                .p_5()
-                                .rounded_2xl()
-                                .border_1()
-                                .border_color(rgb(palette.border))
-                                .bg(rgb(palette.surface_raised))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2p5()
-                                        .mb_2()
-                                        .child(
-                                            div()
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded_full()
-                                                .bg(rgb(palette.text_primary))
-                                                .text_color(rgb(palette.canvas))
-                                                .text_size(tokens::CAPTION_TEXT)
-                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                                .child("Latest"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_lg()
-                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                                .text_color(rgb(palette.text_primary))
-                                                .child(hero.version),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(tokens::BODY_TEXT)
-                                                .text_color(rgb(palette.text_muted))
-                                                .child(newest.date),
-                                        ),
-                                )
-                                .child(notes_list(palette, hero.notes)),
-                        )
-                        .child(div().children(months)),
-                ),
-        )
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .relative()
+                    .h_full()
+                    .w_full()
+                    .max_w(tokens::SETTINGS_MAX_WIDTH)
+                    .child(
+                        div()
+                            .id("whats-new-page")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .px_10()
+                                    .pt_7()
+                                    .pb_16()
+                                    .child(
+                                        div()
+                                            .mb_5()
+                                            .text_size(tokens::BODY_TEXT)
+                                            .text_color(rgb(palette.text_muted))
+                                            .child("Everything added to Sonder, newest first."),
+                                    )
+                                    .child(
+                                        div()
+                                            .mb_6()
+                                            .p_5()
+                                            .rounded_2xl()
+                                            .border_1()
+                                            .border_color(rgb(palette.border))
+                                            .bg(rgb(palette.surface_raised))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2p5()
+                                                    .mb_2()
+                                                    .child(
+                                                        div()
+                                                            .px_2()
+                                                            .py_0p5()
+                                                            .rounded_full()
+                                                            .bg(rgb(palette.text_primary))
+                                                            .text_color(rgb(palette.canvas))
+                                                            .text_size(tokens::CAPTION_TEXT)
+                                                            .font_weight(
+                                                                gpui_kit::FontWeight::SEMIBOLD,
+                                                            )
+                                                            .child("Latest"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_lg()
+                                                            .font_weight(
+                                                                gpui_kit::FontWeight::SEMIBOLD,
+                                                            )
+                                                            .text_color(rgb(palette.text_primary))
+                                                            .child(hero.version),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(tokens::BODY_TEXT)
+                                                            .text_color(rgb(palette.text_muted))
+                                                            .child(newest.date),
+                                                    ),
+                                            )
+                                            .child(notes_list(palette, hero.notes)),
+                                    )
+                                    .child(div().children(months)),
+                            ),
+                    ),
+            )
+            .child(components::scrollbar(&self.scroll))
     }
 }
 

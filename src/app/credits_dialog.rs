@@ -25,6 +25,7 @@ pub(super) struct CreditsDialog {
     backend: BackendHandle,
     state: State,
     request: Option<gpui_kit::Task<()>>,
+    scroll: gpui_kit::ScrollHandle,
 }
 
 impl EventEmitter<CreditsEvent> for CreditsDialog {}
@@ -36,6 +37,7 @@ impl CreditsDialog {
             backend,
             state: State::Loading,
             request: None,
+            scroll: gpui_kit::ScrollHandle::new(),
         };
         dialog.load(cx);
         dialog
@@ -225,11 +227,21 @@ impl Render for CreditsDialog {
             )
             .child(
                 div()
-                    .id("credits-body")
+                    .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
+                    .child(
+                        div()
+                            .id("credits-body")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(body),
+                    )
+                    .child(components::scrollbar(&self.scroll)),
             )
             .child(
                 div()

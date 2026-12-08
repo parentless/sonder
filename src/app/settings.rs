@@ -941,16 +941,21 @@ impl Settings {
         // The tab list stays put while the selected group scrolls beside it.
         div()
             .size_full()
+            .relative()
             .flex()
             .justify_center()
             .child(self.tab_list(palette, cx))
             .child(
+ div()
+ .relative()
+ .h_full()
+ .flex_1()
+ .min_w_0()
+ .max_w(tokens::SETTINGS_MAX_WIDTH)
+ .child(
         div()
             .id("settings-page").test_support()
-            .h_full()
-            .flex_1()
-            .min_w_0()
-            .max_w(tokens::SETTINGS_MAX_WIDTH)
+            .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(
@@ -1177,7 +1182,7 @@ impl Settings {
                                                 .child(Self::playback_setting_stack(
                                                     palette,
                                                     "Output device",
-                                                    "Where Sonder plays. Takes effect the next time playback starts. If the device is unplugged, Sonder uses the system default.",
+                                                    "Where Sonder plays. Takes effect right away. If the device is unplugged, Sonder uses the system default.",
                                                     v_flex().w_full().gap_1().children(
                                                         std::iter::once((String::new(), "System default".to_owned()))
                                                             .chain(output_choices.iter().map(|name| (name.clone(), name.clone())))
@@ -1527,6 +1532,8 @@ impl Settings {
                     .child(self.cache_section(palette, cx))),
             )
             )
+ )
+            .child(components::scrollbar(&self.scroll))
     }
 
     fn tab_list(&self, palette: CadencePalette, cx: &mut Context<Self>) -> Div {

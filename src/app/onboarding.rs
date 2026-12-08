@@ -23,6 +23,7 @@ pub(super) struct Onboarding {
     focus_handle: FocusHandle,
     /// The last error the surrounding window reported, shown alongside the form.
     last_error: Option<SharedString>,
+    scroll: gpui_kit::ScrollHandle,
 }
 
 impl EventEmitter<OnboardingEvent> for Onboarding {}
@@ -49,6 +50,7 @@ impl Onboarding {
             _client_id_subscription: subscription,
             focus_handle: cx.focus_handle(),
             last_error: None,
+            scroll: gpui_kit::ScrollHandle::new(),
         }
     }
 
@@ -110,24 +112,32 @@ impl Onboarding {
 
         div()
             .id("spotify-onboarding")
-            .track_focus(&self.focus_handle)
-            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                window.focus(&this.focus_handle, cx);
-            }))
+            .relative()
             .size_full()
-            .overflow_y_scroll()
-            .bg(rgb(palette.surface))
-            .font_family("Inter")
-            .text_color(rgb(palette.text))
             .child(
                 div()
-                    .h_full()
-                    .min_h(tokens::ONBOARDING_MIN_HEIGHT)
-                    .w_full()
-                    .flex()
-                    .child(context_rail)
-                    .child(content),
+                    .id("spotify-onboarding-scroll")
+                    .track_focus(&self.focus_handle)
+                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                    }))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .bg(rgb(palette.surface))
+                    .font_family("Inter")
+                    .text_color(rgb(palette.text))
+                    .child(
+                        div()
+                            .h_full()
+                            .min_h(tokens::ONBOARDING_MIN_HEIGHT)
+                            .w_full()
+                            .flex()
+                            .child(context_rail)
+                            .child(content),
+                    ),
             )
+            .child(components::scrollbar(&self.scroll))
     }
 
     fn backend_failure(&self, cx: &mut Context<Self>) -> Div {

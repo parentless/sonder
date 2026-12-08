@@ -792,6 +792,11 @@ impl Sidebar {
                 )
             })
             .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
                 uniform_list(
                     "sidebar-playlists",
                     playlists.len(),
@@ -962,8 +967,16 @@ impl Sidebar {
                     }),
                 )
                 .track_scroll(&self.playlist_scroll)
-                .flex_1()
-                .min_h_0(),
+                .size_full(),
+            )
+                    // Hidden in the narrow rail, which has no room for it.
+                    .when(!(collapsed && progress <= 0.001), |list| {
+                        list.child(
+                            gpui_kit::base::Scrollbar::vertical(&self.playlist_scroll)
+                                .viewport_from_layout()
+                                .mode(gpui_kit::base::ScrollbarMode::Always),
+                        )
+                    }),
             );
         let rail = collapsed && progress <= 0.001;
         let create_button = components::button(palette, "sidebar-create-playlist")

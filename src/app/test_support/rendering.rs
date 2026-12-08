@@ -777,6 +777,27 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .unwrap();
             settle(&mut cx, handle.into());
         }
+        Scene::Home | Scene::SettingsPlayback => {
+            // The pointer over the page, as when someone reaches for the scrollbar.
+            let page = if matches!(scene, Scene::Home) {
+                "home-scroll"
+            } else {
+                "settings-page"
+            };
+            cx.update_window(handle.into(), |_, window, cx| {
+                let bounds = window.find(page).bounds();
+                window.dispatch_event(
+                    MouseMoveEvent {
+                        position: point(bounds.right() - px(8.), bounds.center().y),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+        }
         Scene::ProfileScrolled => {
             cx.update_window(handle.into(), |_, window, cx| {
                 window.dispatch_event(

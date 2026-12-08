@@ -29,6 +29,9 @@ pub(super) struct LinkPopover {
     /// Playlist links the listener chose to save only the first song of.
     first_only: HashSet<String>,
     pending_lookup: Option<gpui_kit::Task<()>>,
+    body_scroll: gpui_kit::ScrollHandle,
+    rows_scroll: gpui_kit::ScrollHandle,
+    downloads_scroll: gpui_kit::ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -55,6 +58,9 @@ impl LinkPopover {
             links: Vec::new(),
             first_only: HashSet::new(),
             pending_lookup: None,
+            body_scroll: gpui_kit::ScrollHandle::new(),
+            rows_scroll: gpui_kit::ScrollHandle::new(),
+            downloads_scroll: gpui_kit::ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -488,6 +494,11 @@ impl LinkPopover {
 impl Render for LinkPopover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
+        let (body_scroll, rows_scroll, downloads_scroll) = (
+            self.body_scroll.clone(),
+            self.rows_scroll.clone(),
+            self.downloads_scroll.clone(),
+        );
         let folders = self.folders(cx);
         let (format, chosen, items) = {
             let downloads = self.downloads.read(cx);
@@ -694,13 +705,19 @@ impl Render for LinkPopover {
                 .when(!links.is_empty(), |column| {
                     column.child(
                         div()
-                            .id("link-rows")
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .max_h(Rems(14.))
-                            .overflow_y_scroll()
-                            .children(links),
+                            .relative()
+                            .child(
+                                div()
+                                    .id("link-rows")
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .max_h(Rems(14.))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&rows_scroll)
+                                    .children(links),
+                            )
+                            .child(components::scrollbar(&rows_scroll)),
                     )
                 })
                 .children(options)
@@ -715,12 +732,18 @@ impl Render for LinkPopover {
                             .child(caption(palette, "DOWNLOADS"))
                             .child(
                                 div()
-                                    .id("link-downloads")
-                                    .flex()
-                                    .flex_col()
-                                    .max_h(Rems(12.))
-                                    .overflow_y_scroll()
-                                    .children(list),
+                                    .relative()
+                                    .child(
+                                        div()
+                                            .id("link-downloads")
+                                            .flex()
+                                            .flex_col()
+                                            .max_h(Rems(12.))
+                                            .overflow_y_scroll()
+                                            .track_scroll(&downloads_scroll)
+                                            .children(list),
+                                    )
+                                    .child(components::scrollbar(&downloads_scroll)),
                             ),
                     )
                 })
@@ -796,11 +819,21 @@ impl Render for LinkPopover {
             .child(header)
             .child(
                 div()
-                    .id("link-body")
+                    .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
+                    .child(
+                        div()
+                            .id("link-body")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&body_scroll)
+                            .child(body),
+                    )
+                    .child(components::scrollbar(&body_scroll)),
             )
             .when(!folders.is_empty(), |card| card.child(footer))
     }

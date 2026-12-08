@@ -1124,6 +1124,7 @@ impl Render for HomePage {
         div()
             .id("home-page")
             .size_full()
+            .relative()
             .min_h_0()
             .bg(rgb(palette.surface))
             .text_color(rgb(palette.text))
@@ -1149,6 +1150,7 @@ impl Render for HomePage {
                             .children(permission.map(|prompt| div().mt_6().child(prompt))),
                     ),
             )
+            .child(components::scrollbar(&self.scroll))
     }
 }
 

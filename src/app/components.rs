@@ -696,6 +696,15 @@ pub(super) fn artwork(
     )
 }
 
+/// The scrollbar for a page that scrolls, so it never needs the mouse wheel.
+/// Put it after the scrolling element, in a `relative` frame the size of the
+/// page; it shows only when there is more to scroll to.
+pub(super) fn scrollbar(handle: &gpui_kit::ScrollHandle) -> gpui_kit::base::Scrollbar {
+    gpui_kit::base::Scrollbar::vertical(handle)
+        .viewport_from_layout()
+        .mode(gpui_kit::base::ScrollbarMode::Always)
+}
+
 /// A faint ring over a cover, so a dark one does not melt into the page. Put
 /// it last in a `relative` frame the size of the cover.
 pub(super) fn cover_ring(radius: Rems) -> Div {
