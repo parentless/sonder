@@ -41,6 +41,30 @@ const MONTHS: &[Month] = &[
         name: "December 2026",
         days: &[
             Day {
+                date: "Dec 8, 2026",
+                releases: &[Release {
+                    version: "0.8.95",
+                    notes: &[
+                        Note(
+                            Fixed,
+                            "Albums open again. Spotify stopped sending a field Sonder insisted on, which showed “missing field genres”.",
+                        ),
+                        Note(
+                            Fixed,
+                            "Saving a song from a link no longer reports an error when the song did save.",
+                        ),
+                        Note(
+                            New,
+                            "Choose where Sonder plays in Settings, Playback: any output device, or the system default.",
+                        ),
+                        Note(
+                            New,
+                            "Artist pictures get the same soft outline as album covers.",
+                        ),
+                    ],
+                }],
+            },
+            Day {
                 date: "Dec 3, 2026",
                 releases: &[
                     Release {

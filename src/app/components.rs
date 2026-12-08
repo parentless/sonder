@@ -696,6 +696,19 @@ pub(super) fn artwork(
     )
 }
 
+/// A faint ring over a cover, so a dark one does not melt into the page. Put
+/// it last in a `relative` frame the size of the cover.
+pub(super) fn cover_ring(radius: Rems) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded(radius)
+        .border_1()
+        .border_color(gpui_kit::rgba(0xffffff1f))
+}
+
 /// A cover that is round only on its left side, for one that sits flush
 /// against the left edge of a card.
 pub(super) fn artwork_flush_right(

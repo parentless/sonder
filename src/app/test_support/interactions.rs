@@ -5848,7 +5848,7 @@ fn settings_switches_between_the_built_in_player_and_spotifys() {
     fixture.update(|window, cx| {
         window.scroll(
             "settings-page",
-            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-420.))),
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-560.))),
             cx,
         );
     });

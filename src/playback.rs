@@ -714,6 +714,12 @@ pub fn set_streaming_kbps(kbps: u16) {
     STREAMING_KBPS.store(kbps, Ordering::Relaxed);
 }
 
+/// Where sound goes: an output's name, or `None` for the system default. Takes
+/// effect when the output next opens, which is when playback next starts.
+pub fn set_output_device(name: Option<String>) {
+    audio_output::choose_output(name);
+}
+
 pub fn set_normalisation(enabled: bool) {
     NORMALISE_VOLUME.store(enabled, Ordering::Relaxed);
 }

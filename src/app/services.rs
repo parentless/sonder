@@ -117,6 +117,9 @@ impl AppServices {
     ) -> BackendHandle {
         // Before the backend can connect playback.
         crate::playback::set_normalisation(preferences.normalise_volume);
+        crate::playback::set_output_device(
+            store.as_ref().and_then(|store| store.output_device().ok()),
+        );
         crate::playback::set_streaming_kbps(preferences.streaming_quality.kbps());
         crate::playback::set_engine(preferences.player);
         crate::equalizer::publish(preferences.equalizer, false);
@@ -722,6 +725,18 @@ impl AppServices {
             .map(|store| store.set_lyrics_view(view));
         if result.as_ref().is_some_and(|result| result.is_ok()) {
             services.preferences.lyrics_view = view;
+        }
+        result
+    }
+
+    pub(super) fn set_output_device(name: String, cx: &mut App) -> Option<anyhow::Result<()>> {
+        let services = cx.global_mut::<Self>();
+        let result = services
+            .store
+            .as_mut()
+            .map(|store| store.set_output_device(&name));
+        if result.as_ref().is_some_and(|result| result.is_ok()) {
+            crate::playback::set_output_device(Some(name.clone()));
         }
         result
     }

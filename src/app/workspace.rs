@@ -226,6 +226,14 @@ impl Workspace {
                 settings::SettingsEvent::SetPlayer(player) => {
                     this.choose_player(*player, cx);
                 }
+                settings::SettingsEvent::SetOutputDevice(name) => {
+                    let result = services::AppServices::set_output_device(name.clone(), cx);
+                    let result = services::require_settings_storage(result);
+                    if let Some(error) = services::preference_save_error("audio output", result) {
+                        this.last_error = Some(error);
+                    }
+                    cx.notify();
+                }
                 settings::SettingsEvent::SetStreamingQuality(quality) => {
                     let result = services::AppServices::set_streaming_quality(*quality, cx);
                     let result = services::require_settings_storage(result);

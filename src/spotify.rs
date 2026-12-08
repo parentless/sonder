@@ -9,8 +9,8 @@ use keyring::Entry;
 use rspotify::{
     AuthCodePkceSpotify, Config, Credentials, OAuth, Token,
     model::{
-        AlbumId, AlbumType, ArtistId, FullAlbum, FullArtist, FullTrack, Id, Image, LibraryId,
-        Market, PlayableId, PlayableItem, PlaylistId, SavedTrack, SearchResult, SearchType,
+        AlbumId, AlbumType, ArtistId, FullArtist, FullTrack, Id, Image, LibraryId, Market,
+        PlayableId, PlayableItem, PlaylistId, SavedTrack, SearchResult, SearchType,
         SimplifiedAlbum, SimplifiedArtist, SimplifiedPlaylist, SimplifiedTrack, TimeRange, TrackId,
         UserId,
     },
@@ -120,6 +120,36 @@ impl std::fmt::Display for NotAuthorized {
 }
 
 impl std::error::Error for NotAuthorized {}
+
+/// A Web API request of our own (outside rspotify) answered with a failure.
+#[derive(Debug)]
+struct StatusFailure {
+    status: u16,
+    retry_after: Option<Duration>,
+}
+
+impl std::fmt::Display for StatusFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Spotify answered {}", self.status)
+    }
+}
+
+impl std::error::Error for StatusFailure {}
+
+/// The parts of an album the page reads. Everything else Spotify sends (or
+/// stops sending) is ignored.
+#[derive(serde::Deserialize)]
+struct LenientAlbum {
+    id: AlbumId<'static>,
+    name: String,
+    #[serde(default)]
+    artists: Vec<rspotify::model::SimplifiedArtist>,
+    #[serde(default)]
+    images: Vec<Image>,
+    #[serde(default)]
+    release_date: String,
+    tracks: rspotify::model::Page<rspotify::model::SimplifiedTrack>,
+}
 
 /// A request was refused locally because the rate-limit gate is open: an
 /// earlier request got a 429 and its cooldown has not passed yet.
@@ -408,6 +438,16 @@ pub fn classify_error(error: &anyhow::Error) -> ErrorKind {
         }
         if cause.downcast_ref::<NotAuthorized>().is_some() {
             return ErrorKind::AuthExpired;
+        }
+        if let Some(failure) = cause.downcast_ref::<StatusFailure>() {
+            return match failure.status {
+                429 => ErrorKind::RateLimited {
+                    retry_after: failure.retry_after,
+                },
+                401 => ErrorKind::AuthExpired,
+                500..=599 => ErrorKind::Transient,
+                _ => ErrorKind::Other,
+            };
         }
         if cause
             .downcast_ref::<tokio::time::error::Elapsed>()
@@ -1532,8 +1572,50 @@ impl Spotify {
         self.gated(self.album_request(album_id)).await
     }
 
+    /// The album as Spotify sends it today. rspotify's `FullAlbum` insists on
+    /// fields Spotify has dropped (`genres`, `copyrights`, `external_ids`), so
+    /// one missing key failed the whole page; this reads only what the page uses.
+    async fn lenient_album(&self, album_id: AlbumId<'_>) -> Result<LenientAlbum> {
+        let token = self
+            .client
+            .token
+            .lock()
+            .await
+            .map_err(|_| anyhow!("could not lock Spotify token state"))?
+            .as_ref()
+            .map(|token| token.access_token.clone())
+            .ok_or(NotAuthorized)?;
+        let url = format!(
+            "{}albums/{}",
+            self.client.config.api_base_url,
+            album_id.id()
+        );
+        let response = reqwest::Client::new()
+            .get(url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .context("could not load the Spotify album")?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|seconds| seconds.parse().ok())
+                .map(Duration::from_secs);
+            return Err(StatusFailure {
+                status,
+                retry_after,
+            }
+            .into());
+        }
+        let body = response.bytes().await?;
+        Ok(serde_json::from_slice(&body)?)
+    }
+
     async fn album_request(&self, album_id: AlbumId<'_>) -> Result<(Album, Vec<Track>)> {
-        let album = self.client.album(album_id.as_ref(), None).await?;
+        let album = self.lenient_album(album_id.as_ref()).await?;
         let album_model = convert_full_album(&album);
         let album_ref = album_ref_from_full(&album);
         // The album already carries its first tracks; only the rest are asked
@@ -1897,7 +1979,7 @@ fn convert_simplified_album(album: SimplifiedAlbum) -> Option<Album> {
     })
 }
 
-fn convert_full_album(album: &FullAlbum) -> Album {
+fn convert_full_album(album: &LenientAlbum) -> Album {
     Album {
         provider: Provider::Spotify,
         source_id: album.id.id().to_owned(),
@@ -1915,7 +1997,7 @@ fn convert_full_album(album: &FullAlbum) -> Album {
     }
 }
 
-fn album_ref_from_full(album: &FullAlbum) -> AlbumRef {
+fn album_ref_from_full(album: &LenientAlbum) -> AlbumRef {
     AlbumRef {
         name: SharedString::from(&album.name),
         source_id: Some(album.id.id().to_owned()),
@@ -2191,6 +2273,40 @@ mod tests {
         assert_eq!(followed[0].name, "Radiohead");
         let seen = server.await.unwrap();
         assert!(seen[0].contains("type=artist") && seen[0].contains("limit=30"));
+    }
+
+    #[tokio::test]
+    async fn an_album_without_genres_copyrights_or_ids_still_loads() {
+        use super::*;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let spotify = test_client(listener.local_addr().unwrap()).await;
+        let track = serde_json::json!({
+            "artists": [{"external_urls": {}, "href": "", "id": "4Z8W4fKeB5YxbusRsdQVPb",
+                         "name": "Artist", "type": "artist"}],
+            "disc_number": 1, "duration_ms": 1000, "explicit": false,
+            "external_urls": {}, "id": "4uLU6hMCjMI75M1A2tKUQC", "is_local": false,
+            "name": "Song", "preview_url": null, "track_number": 1
+        });
+        let body = serde_json::json!({
+            "album_type": "album", "id": "4aawyAB9vmqN3uQ7FjRGTy", "name": "Global",
+            "artists": [], "images": [], "release_date": "2026-01-01",
+            "tracks": {"href": "", "items": [track], "limit": 50, "next": null,
+                       "offset": 0, "previous": null, "total": 1}
+        })
+        .to_string();
+        let server = tokio::spawn(serve_once_each(
+            listener,
+            vec![("GET /v1/albums/4aawyAB9vmqN3uQ7FjRGTy", body)],
+        ));
+        let (album, tracks) = spotify.album("4aawyAB9vmqN3uQ7FjRGTy").await.unwrap();
+        assert_eq!(album.name, "Global");
+        assert_eq!(tracks.len(), 1);
+        let seen = server.await.unwrap();
+        assert!(
+            seen[0]
+                .to_lowercase()
+                .contains("authorization: bearer test-token")
+        );
     }
 
     fn discography_album_json(index: usize) -> serde_json::Value {

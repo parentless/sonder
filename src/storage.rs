@@ -699,6 +699,15 @@ impl Store {
         self.set_preference("striped_lists", if on { "true" } else { "false" })
     }
 
+    /// Name of the chosen audio output; empty follows the system default.
+    pub fn output_device(&self) -> Result<String> {
+        Ok(self.preference("output_device")?.unwrap_or_default())
+    }
+
+    pub fn set_output_device(&mut self, name: &str) -> Result<()> {
+        self.set_preference("output_device", name)
+    }
+
     pub fn set_streaming_quality(&mut self, quality: StreamingQuality) -> Result<()> {
         self.set_preference("streaming_quality", &quality.kbps().to_string())
     }
@@ -1793,6 +1802,16 @@ mod tests {
         assert_eq!(read[0], presets[0]);
         store.set_preference("eq_presets", "not json").unwrap();
         assert!(store.equalizer_presets().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_output_device_is_kept_and_defaults_to_the_system_one() {
+        let mut store = Store::in_memory().unwrap();
+        assert_eq!(store.output_device().unwrap(), "");
+        store.set_output_device("Headphones").unwrap();
+        assert_eq!(store.output_device().unwrap(), "Headphones");
+        store.set_output_device("").unwrap();
+        assert_eq!(store.output_device().unwrap(), "");
     }
 
     #[test]

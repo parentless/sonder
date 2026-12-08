@@ -187,13 +187,18 @@ impl Render for ArtistHeader {
                         .left(unit(2.))
                         .top(unit(8.) - hero_scroll)
                         .opacity(hero_opacity)
-                        .child(components::artwork(
-                            palette,
-                            &self.cache,
-                            self.artwork.as_deref(),
-                            tokens::ARTIST_ARTWORK,
-                            CadenceIcon::Person,
-                        )),
+                        .child(
+                            div()
+                                .relative()
+                                .child(components::artwork(
+                                    palette,
+                                    &self.cache,
+                                    self.artwork.as_deref(),
+                                    tokens::ARTIST_ARTWORK,
+                                    CadenceIcon::Person,
+                                ))
+                                .child(components::cover_ring(tokens::ARTIST_ARTWORK.radius)),
+                        ),
                 )
                 .child(
                     div()

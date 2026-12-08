@@ -16,6 +16,8 @@ pub(super) enum SettingsEvent {
     SetStripedRows(bool),
     SetStripedLists(bool),
     SetStreamingQuality(StreamingQuality),
+    /// An output's name; empty follows the system default.
+    SetOutputDevice(String),
     SetPlayer(crate::playback::Engine),
     SetLaunchAtLogin(bool),
     SetLyricsView(LyricsView),
@@ -98,6 +100,8 @@ pub(super) struct Settings {
     voice_error: Option<SharedString>,
     cache_cleared: bool,
     local_files_error: Option<SharedString>,
+    /// Audio outputs this machine has, read in the background when the page opens.
+    outputs: Vec<String>,
     /// Equalizer: the point being dragged, the graph's painted bounds (read
     /// when mapping the pointer), and the keyboard focus of each point.
     eq_drag: Option<usize>,
@@ -183,7 +187,7 @@ impl Settings {
         }
         let voice = services::AppServices::voice_play(cx);
         subscriptions.push(cx.observe(&voice, |_, _, cx| cx.notify()));
-        Self {
+        let mut this = Self {
             session: services::AppServices::session(cx),
             tab: SettingsTab::General,
             scroll: gpui_kit::ScrollHandle::new(),
@@ -213,6 +217,7 @@ impl Settings {
             discord_error: None,
             cache_cleared: false,
             local_files_error: None,
+            outputs: Vec::new(),
             eq_drag: None,
             eq_graph: Rc::new(Cell::new(Bounds::default())),
             eq_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -224,7 +229,27 @@ impl Settings {
             eq_name,
             eq_note: None,
             _subscriptions: subscriptions,
-        }
+        };
+        this.refresh_outputs(cx);
+        this
+    }
+
+    /// Reads the machine's audio outputs off the UI thread; listing them can
+    /// take a moment and a device may have been plugged in since last time.
+    fn refresh_outputs(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let names = cx
+                .background_executor()
+                .spawn(async { crate::audio_output::output_names() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.outputs != names {
+                    this.outputs = names;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Shows the Local Files folders, the last section of the General tab.
@@ -886,6 +911,12 @@ impl Settings {
         let striped_lists = preferences.striped_lists;
         let launch_at_login = preferences.launch_at_login;
         let streaming_quality = preferences.streaming_quality;
+        let output_device = crate::audio_output::chosen_output();
+        // A chosen device that is not listed (unplugged) still shows as chosen.
+        let mut output_choices = self.outputs.clone();
+        if !output_device.is_empty() && !output_choices.contains(&output_device) {
+            output_choices.push(output_device.clone());
+        }
         let player = preferences.player;
 
         let tab = self.tab;
@@ -1118,6 +1149,38 @@ impl Settings {
                                                 ),
                                             )),
                                     )
+                                    .when(player == crate::playback::Engine::BuiltIn, |card| {
+                                        card.child(
+                                            div()
+                                                .mt_5()
+                                                .pt_5()
+                                                .border_t_1()
+                                                .border_color(rgb(palette.border))
+                                                .child(Self::playback_setting_row(
+                                                    palette,
+                                                    "Output device",
+                                                    "Where Sonder plays. Takes effect the next time playback starts. If the device is unplugged, Sonder uses the system default.",
+                                                    div().flex().flex_wrap().gap_2().children(
+                                                        std::iter::once((String::new(), "System default".to_owned()))
+                                                            .chain(output_choices.iter().map(|name| (name.clone(), name.clone())))
+                                                            .enumerate()
+                                                            .map(|(index, (value, label))| {
+                                                                components::pill(
+                                                                    palette,
+                                                                    ("settings-output-device", index),
+                                                                    label,
+                                                                    value == output_device,
+                                                                )
+                                                                .test_support()
+                                                                .h_9()
+                                                                .on_click(cx.listener(move |_, _, _, cx| {
+                                                                    cx.emit(SettingsEvent::SetOutputDevice(value.clone()));
+                                                                }))
+                                                            }),
+                                                    ),
+                                                )),
+                                        )
+                                    })
                                     .when(crate::soloist::supported() || player == crate::playback::Engine::Soloist, |card| {
                                         card.child(
                                             div()
@@ -1458,6 +1521,7 @@ impl Settings {
                                     this.end_compare(cx);
                                     this.eq_naming = false;
                                     this.tab = tab;
+                                    this.refresh_outputs(cx);
                                     // Each group starts at its top.
                                     this.scroll.set_offset(gpui_kit::point(
                                         gpui_kit::px(0.),

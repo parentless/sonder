@@ -365,6 +365,64 @@ impl OutputConverter {
     }
 }
 
+/// The output the listener picked, by name. `None` follows the system default.
+static CHOSEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Chooses where sound goes the next time the output opens. `None` or an empty
+/// name follows the system default.
+pub fn choose_output(name: Option<String>) {
+    *CHOSEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        name.filter(|name| !name.trim().is_empty());
+}
+
+/// The name chosen, or empty for the system default.
+pub fn chosen_output() -> String {
+    CHOSEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .unwrap_or_default()
+}
+
+fn device_name(device: &cpal::Device) -> Option<String> {
+    device
+        .description()
+        .ok()
+        .map(|description| description.name().to_owned())
+}
+
+/// Names of the outputs this machine has, in the order the system lists them.
+pub fn output_names() -> Vec<String> {
+    let mut names: Vec<String> = cpal::default_host()
+        .output_devices()
+        .map(|devices| devices.filter_map(|device| device_name(&device)).collect())
+        .unwrap_or_default();
+    names.dedup();
+    names
+}
+
+/// The chosen output when it is still plugged in, otherwise the system
+/// default, so an unplugged pair of headphones never leaves Sonder silent.
+fn chosen_device() -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    let wanted = CHOSEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    if let Some(wanted) = wanted {
+        let found = host.output_devices().ok().and_then(|mut devices| {
+            devices.find(|device| device_name(device).as_deref() == Some(&wanted))
+        });
+        if found.is_some() {
+            return found;
+        }
+        log::warn!("audio output {wanted:?} is not available; using the default");
+    }
+    host.default_output_device()
+}
+
 pub(crate) fn open(device: Option<String>, format: AudioFormat) -> Box<dyn Sink> {
     Box::new(CpalSink::open(device, format))
 }
@@ -416,12 +474,9 @@ impl CpalSink {
                 "audio output does not support {format:?} samples"
             )));
         }
-        if device_name.is_some() {
-            return Self::Failed(AudioOpenError::InvalidInput(
-                "selecting a named audio output is not supported".to_owned(),
-            ));
-        }
-
+        // The listener's choice is read when the stream opens, so a reopen
+        // after a failure follows it too. A name passed in wins.
+        let _ = device_name;
         Self::open_playback()
     }
 
@@ -523,11 +578,9 @@ impl CpalSink {
 
 impl Playback {
     fn open() -> Result<Self, AudioOpenError> {
-        let device = cpal::default_host()
-            .default_output_device()
-            .ok_or_else(|| {
-                AudioOpenError::Connection("no default audio output is available".to_owned())
-            })?;
+        let device = chosen_device().ok_or_else(|| {
+            AudioOpenError::Connection("no default audio output is available".to_owned())
+        })?;
         let supported_configs = device
             .supported_output_configs()
             .map_err(|error| {

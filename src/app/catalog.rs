@@ -3283,17 +3283,7 @@ fn detail_cover(
             tokens::ALBUM_ARTWORK,
             fallback,
         ))
-        // A faint ring keeps a dark cover from melting into the page.
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .rounded(radius)
-                .border_1()
-                .border_color(gpui_kit::rgba(0xffffff1f)),
-        )
+        .child(components::cover_ring(radius))
 }
 
 fn page_header() -> Div {

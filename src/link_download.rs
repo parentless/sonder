@@ -1494,6 +1494,28 @@ fn save_with_yt_dlp(
     }
 }
 
+/// Finished songs in `folder` written since `since`. Part-downloaded and
+/// temporary files carry other extensions, so they never match.
+fn saved_since(folder: &Path, since: SystemTime) -> Vec<PathBuf> {
+    // File times can be a little coarse, so allow a moment before the start.
+    let since = since.checked_sub(Duration::from_secs(2)).unwrap_or(since);
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| crate::local_files::is_music_file(path))
+        .filter(|path| {
+            std::fs::metadata(path)
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|modified| modified >= since)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 fn run_yt_dlp(
     job: &Job,
     yt_dlp: &Path,
@@ -1502,6 +1524,7 @@ fn run_yt_dlp(
     cancel: &Arc<AtomicBool>,
     report: Report<'_>,
 ) -> Result<Vec<PathBuf>> {
+    let started = SystemTime::now();
     let mut child = command(yt_dlp)
         .args(yt_dlp_arguments(job, ffmpeg, plain))
         .stdout(Stdio::piped())
@@ -1573,8 +1596,34 @@ fn run_yt_dlp(
     if status.success() && !files.is_empty() {
         return Ok(files);
     }
+    if !files.is_empty() {
+        log::warn!(
+            "link download finished with warnings (plain: {plain}, exit {status}): {}",
+            errors.trim()
+        );
+        return Ok(files);
+    }
     if files.is_empty() && status.success() {
         bail!("That link had no audio to save.");
+    }
+    // The downloader can fail after the song is saved, on a cover or a tag,
+    // and then never names the file. A song that is on disk is a save, not
+    // an error.
+    let saved = saved_since(&job.folder, started);
+    if !saved.is_empty() {
+        log::warn!(
+            "link download finished with warnings (plain: {plain}, exit {status}): {}",
+            errors.trim()
+        );
+        return Ok(files
+            .into_iter()
+            .chain(saved)
+            .fold(Vec::new(), |mut all, path| {
+                if !all.contains(&path) {
+                    all.push(path);
+                }
+                all
+            }));
     }
     log::warn!(
         "link download failed (plain: {plain}, exit {status}): {}",
@@ -1813,6 +1862,21 @@ mod tests {
         let list = yt_dlp_arguments(&job, Path::new("/ff/ffmpeg"), false);
         assert!(list.contains(&"--yes-playlist".to_owned()));
         assert!(!list.contains(&"--no-playlist".to_owned()));
+    }
+
+    #[test]
+    fn a_song_that_is_on_disk_counts_as_saved_even_if_the_downloader_complained() {
+        let folder = std::env::temp_dir().join(format!("sonder-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Song.mp3"), b"x").unwrap();
+        std::fs::write(folder.join("Song.mp3.part"), b"x").unwrap();
+        std::fs::write(folder.join("cover.jpg"), b"x").unwrap();
+        let now = SystemTime::now();
+        assert_eq!(saved_since(&folder, now), [folder.join("Song.mp3")]);
+        // A file from long before the run is not this run's.
+        let later = now + Duration::from_secs(3600);
+        assert!(saved_since(&folder, later).is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
