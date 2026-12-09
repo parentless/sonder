@@ -971,11 +971,7 @@ impl Sidebar {
             )
                     // Hidden in the narrow rail, which has no room for it.
                     .when(!(collapsed && progress <= 0.001), |list| {
-                        list.child(
-                            gpui_kit::base::Scrollbar::vertical(&self.playlist_scroll)
-                                .viewport_from_layout()
-                                .mode(gpui_kit::base::ScrollbarMode::Always),
-                        )
+                        list.child(components::scrollbar(&self.playlist_scroll))
                     }),
             );
         let rail = collapsed && progress <= 0.001;

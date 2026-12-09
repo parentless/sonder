@@ -644,6 +644,7 @@ pub(super) struct ArtistPage {
     content_state: gpui_kit::ListState,
     content_layout: Option<(usize, usize, usize, Pixels, bool, bool)>,
     content_columns: usize,
+    content_guessed_at: Pixels,
     pending_album_anchor: Option<gpui_kit::ListOffset>,
     pub(super) header_motion: Entity<artist_header::ArtistHeader>,
     loaded: bool,
@@ -768,6 +769,7 @@ impl ArtistPage {
             header_motion,
             content_layout: None,
             content_columns: 1,
+            content_guessed_at: px(0.),
             pending_album_anchor: None,
             loaded: false,
             error: None,
@@ -2228,11 +2230,7 @@ impl Render for SearchPage {
                             ),
                     ),
             )
-            .child(
-                gpui_kit::base::Scrollbar::vertical(&self.scroll)
-                    .viewport_from_layout()
-                    .mode(gpui_kit::base::ScrollbarMode::Always),
-            )
+            .child(components::scrollbar(&self.scroll))
     }
 }
 
@@ -2504,7 +2502,7 @@ impl Render for PlaylistPage {
             .min_h_0()
             .bg(rgb(palette.surface))
             .text_color(rgb(palette.text))
-            .child(self.rows.view(cx, |page, index, window, cx| {
+            .child(self.rows.list(cx, |page, index, window, cx| {
                 page.list_item(index, window, cx)
             }))
             .child(components::toolbar_scrim(
@@ -2512,6 +2510,7 @@ impl Render for PlaylistPage {
                 self.rows.scrolled(),
                 window,
             ))
+            .child(self.rows.scrollbar())
             // Not part of the scrolling list, so it can always be reached.
             .children(self.retry_button(cx).map(|retry| {
                 div()
@@ -2688,7 +2687,25 @@ impl Render for ArtistPage {
                 self.content_state.reset(count);
                 self.header_motion.update(cx, |header, cx| header.reset(cx));
             }
+            self.content_guessed_at = px(0.);
             self.content_layout = Some(layout);
+        }
+        // Give unmeasured discography rows an album-row height guess once the
+        // viewport width is known so the scrollbar thumb reflects the full page.
+        let width = self.content_state.viewport_bounds().size.width;
+        if width > px(0.) {
+            if width != self.content_guessed_at {
+                let row_height =
+                    (tokens::ALBUM_CARD_HEIGHT + Rems(0.5)).to_pixels(window.rem_size());
+                let _ = self
+                    .content_state
+                    .clone()
+                    .with_uniform_item_height(row_height);
+                self.content_guessed_at = width;
+            }
+        } else {
+            let view = window.current_view();
+            window.on_next_frame(move |_, cx| cx.notify(view));
         }
         let source_id = self
             .reference
@@ -2712,6 +2729,7 @@ impl Render for ArtistPage {
         .min_h_0();
         div()
             .id("artist-page")
+            .test_support()
             .relative()
             .size_full()
             .min_h_0()
@@ -2800,6 +2818,7 @@ impl Render for ArtistPage {
                     ),
             )
             .child(self.header_motion.clone())
+            .child(components::scrollbar(&self.content_state))
     }
 }
 
@@ -3135,7 +3154,7 @@ impl Render for AlbumPage {
             .min_h_0()
             .bg(rgb(palette.surface))
             .text_color(rgb(palette.text))
-            .child(self.rows.view(cx, |page, index, window, cx| {
+            .child(self.rows.list(cx, |page, index, window, cx| {
                 page.list_item(index, window, cx)
             }))
             .child(components::toolbar_scrim(
@@ -3143,6 +3162,7 @@ impl Render for AlbumPage {
                 self.rows.scrolled(),
                 window,
             ))
+            .child(self.rows.scrollbar())
             .into_any_element()
     }
 }

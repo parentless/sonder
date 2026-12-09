@@ -326,6 +326,7 @@ impl VoicePlay {
         };
         cx.notify();
         let generation = self.generation;
+        let require_wake_word = self.config.require_wake_word;
         let answer = recording.finish();
         let worker = self.worker.take();
         let names = self.artist_names(cx);
@@ -366,13 +367,19 @@ impl VoicePlay {
                     "voice: heard {transcript:?} {:?} after release",
                     released.elapsed()
                 );
-                // Only what follows "Sonder" is for the app.
-                let spoken = match query::addressed(&transcript) {
-                    Some(spoken) => spoken,
-                    None if transcript.trim().is_empty() => {
-                        return Err("Didn't catch that.".into());
+                let spoken = if require_wake_word {
+                    match query::addressed(&transcript) {
+                        Some(spoken) => spoken,
+                        None if query::spoken(&transcript).is_none() => {
+                            return Err("Didn't catch that.".into());
+                        }
+                        None => return Err("Say “Sonder” first.".into()),
                     }
-                    None => return Err("Say “Sonder” first.".into()),
+                } else {
+                    match query::spoken(&transcript) {
+                        Some(spoken) => spoken,
+                        None => return Err("Didn't catch that.".into()),
+                    }
                 };
                 // "pause", "skip", "volume 40", "play": the player itself.
                 if let Some(command) = query::command(&spoken) {

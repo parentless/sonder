@@ -32,11 +32,11 @@ pub(super) enum SettingsEvent {
 /// Broad groups, so the page stays short without a tab for every setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsTab {
-    /// Appearance and playback.
+    /// Appearance, local files and lyrics.
     General,
     /// Spotify, Discord and Last.fm.
     Connections,
-    /// The equalizer.
+    /// Playback and the equalizer.
     Audio,
     /// Play a song by saying it.
     Voice,
@@ -64,7 +64,7 @@ impl SettingsTab {
     }
 }
 
-/// The settings page: appearance, playback, and the Spotify developer app.
+/// The settings page: appearance, audio, voice, and connected accounts.
 pub(super) struct Settings {
     session: Entity<session::Session>,
     tab: SettingsTab,
@@ -93,6 +93,7 @@ pub(super) struct Settings {
     /// Voice play lives for the whole process; this page shows and changes it.
     voice: Entity<voice_play::VoicePlay>,
     voice_focus: FocusHandle,
+    voice_wake_word_focus: FocusHandle,
     voice_animation_focus: FocusHandle,
     voice_capture_focus: FocusHandle,
     /// Waiting for the next key press to become the shortcut.
@@ -209,6 +210,7 @@ impl Settings {
             lastfm_busy: false,
             voice,
             voice_focus: cx.focus_handle(),
+            voice_wake_word_focus: cx.focus_handle(),
             voice_animation_focus: cx.focus_handle(),
             voice_capture_focus: cx.focus_handle(),
             voice_capturing: false,
@@ -234,7 +236,8 @@ impl Settings {
         this
     }
 
-    /// Lists these outputs and scrolls to Playback, for the screenshot tests.
+    /// Lists these outputs and scrolls to Playback on the Audio tab, for the
+    /// screenshot tests.
     #[cfg(test)]
     pub(super) fn show_playback_with(
         &mut self,
@@ -242,6 +245,7 @@ impl Settings {
         down: f32,
         cx: &mut Context<Self>,
     ) {
+        self.tab = SettingsTab::Audio;
         self.outputs = outputs;
         self.scroll
             .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-down)));
@@ -556,7 +560,11 @@ impl Settings {
             .child(Self::playback_setting_row(
                 palette,
                 "Play by voice",
-                "Hold the shortcut, say “Sonder play”, a song and its artist, then let go. Sonder plays it from your files or library, or from Spotify, even while another app or a game is in front.",
+                if config.require_wake_word {
+                    "Hold the shortcut, say “Sonder play”, a song and its artist, then let go. Sonder plays it from your files or library, or from Spotify, even while another app or a game is in front."
+                } else {
+                    "Hold the shortcut, say a song and its artist, then let go. Sonder plays it from your files or library, or from Spotify, even while another app or a game is in front."
+                },
                 components::focus_ring_around(
                     palette,
                     &self.voice_focus,
@@ -656,6 +664,35 @@ impl Settings {
                             }),
                     )),
             )
+            .child(
+                div()
+                    .mt_5()
+                    .pt_5()
+                    .border_t_1()
+                    .border_color(rgb(palette.border))
+                    .child(Self::playback_setting_row(
+                        palette,
+                        "Require “Sonder” first",
+                        "Ignore what you say unless it starts with “Sonder”. Helpful if you press the shortcut by mistake.",
+                        components::focus_ring_around(
+                            palette,
+                            &self.voice_wake_word_focus,
+                            window,
+                            cx,
+                            Switch::new("settings-voice-wake-word")
+                                .cursor_pointer()
+                                .focus_ring(false)
+                                .checked(config.require_wake_word)
+                                .on_click(cx.listener(|this, required: &bool, _, cx| {
+                                    let required = *required;
+                                    this.save_voice(
+                                        |config| config.require_wake_word = required,
+                                        cx,
+                                    );
+                                })),
+                        ),
+                    )),
+            )
             .when(super::voice_play::ANIMATION_AVAILABLE, |card| {
                 card.child(
                 div()
@@ -703,7 +740,11 @@ impl Settings {
                             .text_size(tokens::BODY_TEXT)
                             .line_height(relative(1.45))
                             .text_color(rgb(palette.text_muted))
-                            .child("Hold the shortcut and start with “Sonder”. Without it, nothing is heard."),
+                            .child(if config.require_wake_word {
+                                "Hold the shortcut and start with “Sonder”. Without it, nothing is heard."
+                            } else {
+                                "Hold the shortcut and say a song or command. Starting with “Sonder” still works, too."
+                            }),
                     )
                     .child(
                         v_flex()
@@ -711,10 +752,26 @@ impl Settings {
                             .text_size(tokens::BODY_TEXT)
                             .line_height(relative(1.45))
                             .text_color(rgb(palette.text_muted))
-                            .child("“Sonder play” resumes. Add a song to play it.")
-                            .child("“Sonder pause” pauses.")
-                            .child("“Sonder skip” skips.")
-                            .child("“Sonder volume 40” sets the volume."),
+                            .child(if config.require_wake_word {
+                                "“Sonder play” resumes. Add a song to play it."
+                            } else {
+                                "“Play” resumes. Add a song to play it."
+                            })
+                            .child(if config.require_wake_word {
+                                "“Sonder pause” pauses."
+                            } else {
+                                "“Pause” pauses."
+                            })
+                            .child(if config.require_wake_word {
+                                "“Sonder skip” skips."
+                            } else {
+                                "“Skip” skips."
+                            })
+                            .child(if config.require_wake_word {
+                                "“Sonder volume 40” sets the volume."
+                            } else {
+                                "“Volume 40” sets the volume."
+                            }),
                     )
                     .child(
                         div()
@@ -1107,133 +1164,48 @@ impl Settings {
                                     ),
                             ),
                     )
-                    .child(
-                        div()
-                            .mt_12()
-                            .child(Self::settings_section_header(
-                                palette,
-                                "Playback",
-                                "Control how playback behaves.",
-                            ))
-                            .child(
-                                div()
-                                    .mt_4()
-                                    .rounded_2xl()
-                                    .border_1()
-                                    .border_color(rgb(palette.border))
-                                    .bg(rgb(palette.surface_raised))
-                                    .p_5()
-                                    .child(Self::playback_setting_row(
-                                        palette,
-                                        "Autoplay",
-                                        "Keep the music going with similar songs when the queue ends.",
-                                        components::focus_ring_around(
+                    .when(cfg!(target_os = "windows"), |content| {
+                        content.child(
+                            div()
+                                .mt_12()
+                                .child(Self::settings_section_header(
+                                    palette,
+                                    "Window",
+                                    "Control how Sonder runs on Windows.",
+                                ))
+                                .child(
+                                    div()
+                                        .mt_4()
+                                        .rounded_2xl()
+                                        .border_1()
+                                        .border_color(rgb(palette.border))
+                                        .bg(rgb(palette.surface_raised))
+                                        .p_5()
+                                        .child(Self::playback_setting_row(
                                             palette,
-                                            &self.autoplay_focus,
-                                            window,
-                                            cx,
-                                            Switch::new("settings-autoplay")
-.cursor_pointer()
-                                                .focus_ring(false)
-                                                .checked(autoplay)
-                                                .on_click(cx.listener(
-                                                    |_, checked: &bool, _, cx| {
-                                                        cx.emit(SettingsEvent::SetAutoplay(
-                                                            *checked,
-                                                        ));
-                                                    },
-                                                )),
-                                        ),
-                                    ))
-                                    .child(
-                                        div()
-                                            .mt_5()
-                                            .pt_5()
-                                            .border_t_1()
-                                            .border_color(rgb(palette.border))
-                                            .child(Self::playback_setting_row(
+                                            "Keep running in the tray",
+                                            "Closing the window keeps the music playing. Click the tray icon to bring Sonder back.",
+                                            components::focus_ring_around(
                                                 palette,
-                                                "Streaming quality",
-                                                "Higher quality uses more data. Takes effect the next time playback connects, such as after restarting Sonder.",
-                                                div().flex().flex_wrap().gap_2().children(
-                                                    StreamingQuality::ALL.into_iter().map(|quality| {
-                                                        components::pill(
-                                                            palette,
-                                                            ("settings-streaming-quality", usize::from(quality.kbps())),
-                                                            quality.label(),
-                                                            quality == streaming_quality,
-                                                        )
-                                                        .test_support()
-                                                        .h_9()
-                                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                                            cx.emit(SettingsEvent::SetStreamingQuality(quality));
-                                                        }))
-                                                    }),
-                                                ),
-                                            )),
-                                    )
-                                    .when(player == crate::playback::Engine::BuiltIn, |card| {
-                                        card.child(
-                                            div()
-                                                .mt_5()
-                                                .pt_5()
-                                                .border_t_1()
-                                                .border_color(rgb(palette.border))
-                                                .child(Self::playback_setting_stack(
-                                                    palette,
-                                                    "Output device",
-                                                    "Where Sonder plays. Takes effect right away. If the device is unplugged, Sonder uses the system default.",
-                                                    v_flex().w_full().gap_1().children(
-                                                        std::iter::once((String::new(), "System default".to_owned()))
-                                                            .chain(output_choices.iter().map(|name| (name.clone(), name.clone())))
-                                                            .enumerate()
-                                                            .map(|(index, (value, label))| {
-                                                                let selected = value == output_device;
-                                                                div()
-                                                                    .id(("settings-output-device", index))
-                                                                    .test_support()
-                                                                    .w_full()
-                                                                    .h_9()
-                                                                    .px_3()
-                                                                    .flex()
-                                                                    .items_center()
-                                                                    .justify_between()
-                                                                    .gap_2()
-                                                                    .rounded_lg()
-                                                                    .cursor_pointer()
-                                                                    .when(selected, |row| row.bg(rgb(palette.control)))
-                                                                    .hover(move |style| style.bg(rgb(palette.control_hover)))
-                                                                    .child(
-                                                                        div()
-                                                                            .flex_1()
-                                                                            .min_w_0()
-                                                                            .truncate()
-                                                                            .text_size(tokens::BODY_TEXT)
-                                                                            .font_weight(if selected {
-                                                                                gpui_kit::FontWeight::SEMIBOLD
-                                                                            } else {
-                                                                                gpui_kit::FontWeight::NORMAL
-                                                                            })
-                                                                            .text_color(rgb(palette.text_primary))
-                                                                            .child(label),
-                                                                    )
-                                                                    .when(selected, |row| {
-                                                                        row.child(components::icon(
-                                                                            CadenceIcon::Check,
-                                                                            gpui_kit::rems(1.),
-                                                                            palette.text_primary,
-                                                                        ))
-                                                                    })
-                                                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                                                        cx.emit(SettingsEvent::SetOutputDevice(value.clone()));
-                                                                    }))
-                                                            }),
-                                                    ),
-                                                )),
-                                        )
-                                    })
-                                    .when(crate::soloist::supported() || player == crate::playback::Engine::Soloist, |card| {
-                                        card.child(
+                                                &self.tray_focus,
+                                                window,
+                                                cx,
+                                                Switch::new("settings-keep-in-tray")
+                                                    .cursor_pointer()
+                                                    .focus_ring(false)
+                                                    .checked(keep_in_tray)
+                                                    .on_click(cx.listener(
+                                                        |_, checked: &bool, _, cx| {
+                                                            cx.emit(
+                                                                SettingsEvent::SetKeepInTray(
+                                                                    *checked,
+                                                                ),
+                                                            );
+                                                        },
+                                                    )),
+                                            ),
+                                        ))
+                                        .child(
                                             div()
                                                 .mt_5()
                                                 .pt_5()
@@ -1241,95 +1213,163 @@ impl Settings {
                                                 .border_color(rgb(palette.border))
                                                 .child(Self::playback_setting_row(
                                                     palette,
-                                                    "Player",
-                                                    "Spotify’s own player may play on accounts the built-in one can’t. It ignores streaming quality and volume normalization. Local files still play in Sonder.",
-                                                    div().flex().flex_wrap().gap_2().children(
-                                                        [
-                                                            (crate::playback::Engine::BuiltIn, "Built-in"),
-                                                            (crate::playback::Engine::Soloist, "Spotify’s player"),
-                                                        ]
-                                                        .into_iter()
-                                                        .enumerate()
-                                                        .map(|(index, (engine, label))| {
-                                                            components::pill(
-                                                                palette,
-                                                                ("settings-player", index),
-                                                                label,
-                                                                engine == player,
-                                                            )
-                                                            .test_support()
-                                                            .h_9()
-                                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                                cx.emit(SettingsEvent::SetPlayer(engine));
-                                                            }))
-                                                        }),
-                                                    ),
-                                                )),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .mt_5()
-                                            .pt_5()
-                                            .border_t_1()
-                                            .border_color(rgb(palette.border))
-                                            .child(Self::playback_setting_row(
-                                                palette,
-                                                "Normalize volume",
-                                                "Keep songs at a similar loudness. Takes effect the next time playback connects, such as after restarting Sonder.",
-                                                components::focus_ring_around(
-                                                    palette,
-                                                    &self.normalise_focus,
-                                                    window,
-                                                    cx,
-                                                    Switch::new("settings-normalise-volume")
-.cursor_pointer()
-                                                        .focus_ring(false)
-                                                        .checked(normalise_volume)
-                                                        .on_click(cx.listener(
-                                                            |_, checked: &bool, _, cx| {
-                                                                cx.emit(
-                                                                    SettingsEvent::SetNormaliseVolume(
-                                                                        *checked,
-                                                                    ),
-                                                                );
-                                                            },
-                                                        )),
-                                                ),
-                                            )),
-                                    )
-                                    .when(cfg!(target_os = "windows"), |card| {
-                                        card.child(
-                                            div()
-                                                .mt_5()
-                                                .pt_5()
-                                                .border_t_1()
-                                                .border_color(rgb(palette.border))
-                                                .child(Self::playback_setting_row(
-                                                    palette,
-                                                    "Keep running in the tray",
-                                                    "Closing the window keeps the music playing. Click the tray icon to bring Sonder back.",
+                                                    "Open on startup",
+                                                    "Start Sonder when you sign in to Windows. With the tray option on, it starts hidden in the tray.",
                                                     components::focus_ring_around(
                                                         palette,
-                                                        &self.tray_focus,
+                                                        &self.startup_focus,
                                                         window,
                                                         cx,
-                                                        Switch::new("settings-keep-in-tray")
-.cursor_pointer()
+                                                        Switch::new("settings-open-on-startup")
+                                                            .cursor_pointer()
                                                             .focus_ring(false)
-                                                            .checked(keep_in_tray)
+                                                            .checked(launch_at_login)
                                                             .on_click(cx.listener(
                                                                 |_, checked: &bool, _, cx| {
                                                                     cx.emit(
-                                                                        SettingsEvent::SetKeepInTray(
+                                                                        SettingsEvent::SetLaunchAtLogin(
                                                                             *checked,
                                                                         ),
                                                                     );
                                                                 },
                                                             )),
                                                     ),
-                                                ))
-                                                .child(
+                                                )),
+                                        ),
+                                ),
+                        )
+                    })
+                    .child(self.local_files_section(palette, cx))
+                    .child(self.lyrics_section(palette, cx))
+                    )
+                    .when(tab == SettingsTab::Audio, |content| {
+                        content
+                            .child(
+                                div()
+                                    .child(Self::settings_section_header(
+                                        palette,
+                                        "Playback",
+                                        "Control how playback behaves.",
+                                    ))
+                                    .child(
+                                        div()
+                                            .mt_4()
+                                            .rounded_2xl()
+                                            .border_1()
+                                            .border_color(rgb(palette.border))
+                                            .bg(rgb(palette.surface_raised))
+                                            .p_5()
+                                            .child(Self::playback_setting_row(
+                                                palette,
+                                                "Autoplay",
+                                                "Keep the music going with similar songs when the queue ends.",
+                                                components::focus_ring_around(
+                                                    palette,
+                                                    &self.autoplay_focus,
+                                                    window,
+                                                    cx,
+                                                    Switch::new("settings-autoplay")
+                                                        .cursor_pointer()
+                                                        .focus_ring(false)
+                                                        .checked(autoplay)
+                                                        .on_click(cx.listener(
+                                                            |_, checked: &bool, _, cx| {
+                                                                cx.emit(SettingsEvent::SetAutoplay(
+                                                                    *checked,
+                                                                ));
+                                                            },
+                                                        )),
+                                                ),
+                                            ))
+                                            .child(
+                                                div()
+                                                    .mt_5()
+                                                    .pt_5()
+                                                    .border_t_1()
+                                                    .border_color(rgb(palette.border))
+                                                    .child(Self::playback_setting_row(
+                                                        palette,
+                                                        "Streaming quality",
+                                                        "Higher quality uses more data. Takes effect the next time playback connects, such as after restarting Sonder.",
+                                                        div().flex().flex_wrap().gap_2().children(
+                                                            StreamingQuality::ALL.into_iter().map(|quality| {
+                                                                components::pill(
+                                                                    palette,
+                                                                    ("settings-streaming-quality", usize::from(quality.kbps())),
+                                                                    quality.label(),
+                                                                    quality == streaming_quality,
+                                                                )
+                                                                .test_support()
+                                                                .h_9()
+                                                                .on_click(cx.listener(move |_, _, _, cx| {
+                                                                    cx.emit(SettingsEvent::SetStreamingQuality(quality));
+                                                                }))
+                                                            }),
+                                                        ),
+                                                    )),
+                                            )
+                                            .when(player == crate::playback::Engine::BuiltIn, |card| {
+                                                card.child(
+                                                    div()
+                                                        .mt_5()
+                                                        .pt_5()
+                                                        .border_t_1()
+                                                        .border_color(rgb(palette.border))
+                                                        .child(Self::playback_setting_stack(
+                                                            palette,
+                                                            "Output device",
+                                                            "Where Sonder plays. Takes effect right away. If the device is unplugged, Sonder uses the system default.",
+                                                            v_flex().w_full().gap_1().children(
+                                                                std::iter::once((String::new(), "System default".to_owned()))
+                                                                    .chain(output_choices.iter().map(|name| (name.clone(), name.clone())))
+                                                                    .enumerate()
+                                                                    .map(|(index, (value, label))| {
+                                                                        let selected = value == output_device;
+                                                                        div()
+                                                                            .id(("settings-output-device", index))
+                                                                            .test_support()
+                                                                            .w_full()
+                                                                            .h_9()
+                                                                            .px_3()
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_between()
+                                                                            .gap_2()
+                                                                            .rounded_lg()
+                                                                            .cursor_pointer()
+                                                                            .when(selected, |row| row.bg(rgb(palette.control)))
+                                                                            .hover(move |style| style.bg(rgb(palette.control_hover)))
+                                                                            .child(
+                                                                                div()
+                                                                                    .flex_1()
+                                                                                    .min_w_0()
+                                                                                    .truncate()
+                                                                                    .text_size(tokens::BODY_TEXT)
+                                                                                    .font_weight(if selected {
+                                                                                        gpui_kit::FontWeight::SEMIBOLD
+                                                                                    } else {
+                                                                                        gpui_kit::FontWeight::NORMAL
+                                                                                    })
+                                                                                    .text_color(rgb(palette.text_primary))
+                                                                                    .child(label),
+                                                                            )
+                                                                            .when(selected, |row| {
+                                                                                row.child(components::icon(
+                                                                                    CadenceIcon::Check,
+                                                                                    gpui_kit::rems(1.),
+                                                                                    palette.text_primary,
+                                                                                ))
+                                                                            })
+                                                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                                                cx.emit(SettingsEvent::SetOutputDevice(value.clone()));
+                                                                            }))
+                                                                    }),
+                                                            ),
+                                                        )),
+                                                )
+                                            })
+                                            .when(crate::soloist::supported() || player == crate::playback::Engine::Soloist, |card| {
+                                                card.child(
                                                     div()
                                                         .mt_5()
                                                         .pt_5()
@@ -1337,38 +1377,66 @@ impl Settings {
                                                         .border_color(rgb(palette.border))
                                                         .child(Self::playback_setting_row(
                                                             palette,
-                                                            "Open on startup",
-                                                            "Start Sonder when you sign in to Windows. With the tray option on, it starts hidden in the tray.",
-                                                            components::focus_ring_around(
-                                                                palette,
-                                                                &self.startup_focus,
-                                                                window,
-                                                                cx,
-                                                                Switch::new("settings-open-on-startup")
-.cursor_pointer()
-                                                                    .focus_ring(false)
-                                                                    .checked(launch_at_login)
-                                                                    .on_click(cx.listener(
-                                                                        |_, checked: &bool, _, cx| {
-                                                                            cx.emit(
-                                                                                SettingsEvent::SetLaunchAtLogin(
-                                                                                    *checked,
-                                                                                ),
-                                                                            );
-                                                                        },
-                                                                    )),
+                                                            "Player",
+                                                            "Spotify’s own player may play on accounts the built-in one can’t. It ignores streaming quality and volume normalization. Local files still play in Sonder.",
+                                                            div().flex().flex_wrap().gap_2().children(
+                                                                [
+                                                                    (crate::playback::Engine::BuiltIn, "Built-in"),
+                                                                    (crate::playback::Engine::Soloist, "Spotify’s player"),
+                                                                ]
+                                                                .into_iter()
+                                                                .enumerate()
+                                                                .map(|(index, (engine, label))| {
+                                                                    components::pill(
+                                                                        palette,
+                                                                        ("settings-player", index),
+                                                                        label,
+                                                                        engine == player,
+                                                                    )
+                                                                    .test_support()
+                                                                    .h_9()
+                                                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                                                        cx.emit(SettingsEvent::SetPlayer(engine));
+                                                                    }))
+                                                                }),
                                                             ),
                                                         )),
-                                                ),
-                                        )
-                                    }),
-                            ),
-                    )
-                    .child(self.local_files_section(palette, cx))
-                    .child(self.lyrics_section(palette, cx))
-                    )
-                    .when(tab == SettingsTab::Audio, |content| {
-                        content.child(self.audio_tab(palette, window, cx))
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .mt_5()
+                                                    .pt_5()
+                                                    .border_t_1()
+                                                    .border_color(rgb(palette.border))
+                                                    .child(Self::playback_setting_row(
+                                                        palette,
+                                                        "Normalize volume",
+                                                        "Keep songs at a similar loudness. Takes effect the next time playback connects, such as after restarting Sonder.",
+                                                        components::focus_ring_around(
+                                                            palette,
+                                                            &self.normalise_focus,
+                                                            window,
+                                                            cx,
+                                                            Switch::new("settings-normalise-volume")
+                                                                .cursor_pointer()
+                                                                .focus_ring(false)
+                                                                .checked(normalise_volume)
+                                                                .on_click(cx.listener(
+                                                                    |_, checked: &bool, _, cx| {
+                                                                        cx.emit(
+                                                                            SettingsEvent::SetNormaliseVolume(
+                                                                                *checked,
+                                                                            ),
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        ),
+                                                    )),
+                                            ),
+                                    ),
+                            )
+                            .child(self.audio_tab(palette, window, cx).mt_12())
                     })
                     .when(tab == SettingsTab::Voice, |content| {
                         content.child(self.voice_section(palette, window, cx).mt_0())

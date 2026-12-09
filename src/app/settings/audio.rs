@@ -551,7 +551,7 @@ impl Settings {
                                 .mt_3()
                                 .text_size(tokens::BODY_TEXT)
                                 .text_color(rgb(palette.text_muted))
-                                .child("Spotify’s own player does not use the equalizer. Switch to the built-in player in General."),
+                                .child("Spotify’s own player does not use the equalizer. Switch to the built-in player above."),
                         )
                     })
                     .child(div().mt_8().child(graph).child(frequency_labels))

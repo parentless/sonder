@@ -700,8 +700,7 @@ fn scroll_settings(fixture: &mut Fixture, pixels: f32) {
 #[test]
 fn autoplay_switch_updates_preferences_and_rendered_state() {
     let mut fixture = Fixture::new(true);
-    // Appearance is longer than it was, so Playback starts below the fold.
-    scroll_settings(&mut fixture, 300.);
+    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
     fixture.update(|window, cx| {
         assert_eq!(window.find("settings-autoplay").checked(), Some(true));
         window.click("settings-autoplay", cx);
@@ -721,6 +720,7 @@ fn autoplay_switch_updates_preferences_and_rendered_state() {
 #[test]
 fn tab_rings_the_autoplay_switch_and_space_toggles_it() {
     let mut fixture = Fixture::new(true);
+    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
     let workspace = fixture.workspace.clone().expect("workspace fixture");
     let autoplay_ring_visible = move |window: &Window, cx: &mut App| {
         let workspace = workspace.upgrade().expect("live workspace");
@@ -753,7 +753,7 @@ fn streaming_quality_starts_very_high_and_follows_the_choice() {
             crate::storage::StreamingQuality::VeryHigh
         );
     });
-    scroll_settings(&mut fixture, 300.);
+    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
     fixture.update(|window, cx| window.click(("settings-streaming-quality", 160usize), cx));
     fixture.update(|_, cx| {
         assert_eq!(
@@ -1848,6 +1848,10 @@ fn scrollbar_gutter_keeps_duration_columns_stable_on_hover_and_drag() {
             )
         });
         fixture.update(|window, _| {
+            assert!(
+                window.try_find(("track-duration", 0usize)).is_none(),
+                "dragging the scrollbar thumb must scroll the first track out of view"
+            );
             let visible: Vec<_> = (0..200usize)
                 .filter_map(|i| window.try_find(("track-duration", i)))
                 .collect();
@@ -1857,6 +1861,212 @@ fn scrollbar_gutter_keeps_duration_columns_stable_on_hover_and_drag() {
             }
         });
         fixture.no_commands();
+    }
+}
+
+#[test]
+fn scrollbar_drag_scrolls_album_artist_playlist_and_playlists_pages() {
+    // Album page
+    {
+        let mut fixture = Fixture::new(false);
+        let workspace = fixture.workspace.clone().unwrap();
+        fixture.update(|_, cx| {
+            workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+                workspace.open_album(
+                    model::AlbumRef {
+                        source_id: Some("album-scroll".into()),
+                        spotify_uri: None,
+                        name: "Scroll Album".into(),
+                        artwork_url: None,
+                    },
+                    Route::LikedSongs,
+                    cx,
+                );
+            });
+        });
+        let BackendCommand::LoadAlbum { respond, .. } =
+            fixture.backend.commands.try_recv().unwrap()
+        else {
+            panic!("expected album request");
+        };
+        respond
+            .send(Ok((
+                model::Album {
+                    provider: model::Provider::Spotify,
+                    source_id: "album-scroll".into(),
+                    spotify_uri: None,
+                    name: "Scroll Album".into(),
+                    artists: Vec::new(),
+                    release_date: Some("2025".into()),
+                    artwork_url: None,
+                    track_count: Some(60),
+                },
+                (0..60).map(track).collect(),
+            )))
+            .unwrap();
+        // Two frames: first paints and learns viewport width, second hints off-screen rows.
+        fixture.update(|_, _| {});
+        fixture.update(|_, _| {});
+        let viewport = fixture.update(|window, _| {
+            assert!(window.try_find(("track-duration", 0usize)).is_some());
+            window.find("track-scroll-viewport").bounds()
+        });
+        fixture.update(|window, cx| {
+            window.drag(
+                point(viewport.right() - px(6.), viewport.top() + px(16.)),
+                point(viewport.right() - px(6.), viewport.bottom() - px(40.)),
+                cx,
+            )
+        });
+        fixture.update(|window, _| {
+            assert!(
+                window.try_find(("track-duration", 0usize)).is_none(),
+                "dragging the album scrollbar must scroll past the first track"
+            );
+        });
+    }
+
+    // Artist page
+    {
+        let mut fixture = Fixture::new(false);
+        let workspace = fixture.workspace.clone().unwrap();
+        fixture.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+                workspace.open_artist(artist_ref("Artist", "artist-scroll"), Route::LikedSongs, cx);
+            });
+        });
+        let BackendCommand::LoadArtist { respond, .. } =
+            fixture.backend.commands.try_recv().unwrap()
+        else {
+            panic!("expected artist request");
+        };
+        respond
+            .send(Ok((
+                model::Artist {
+                    genres: Vec::new(),
+                    provider: model::Provider::Spotify,
+                    source_id: "artist-scroll".into(),
+                    spotify_uri: None,
+                    name: "Artist".into(),
+                    artwork_url: None,
+                },
+                (0..5).map(track).collect(),
+                (0..120)
+                    .map(|index| model::Album {
+                        provider: model::Provider::Spotify,
+                        source_id: format!("album-{index}"),
+                        spotify_uri: None,
+                        name: format!("Album {index}").into(),
+                        artists: Vec::new(),
+                        release_date: None,
+                        artwork_url: None,
+                        track_count: Some(10),
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            )))
+            .unwrap();
+        fixture.update(|_, _| {});
+        fixture.update(|_, _| {});
+        let viewport = fixture.update(|window, _| {
+            assert!(window.try_find(("spotify-track", 0usize)).is_some());
+            window.find("artist-page").bounds()
+        });
+        fixture.update(|window, cx| {
+            window.drag(
+                point(viewport.right() - px(6.), viewport.top() + px(16.)),
+                point(viewport.right() - px(6.), viewport.center().y),
+                cx,
+            )
+        });
+        fixture.update(|window, _| {
+            assert!(
+                window.try_find(("spotify-track", 0usize)).is_none(),
+                "dragging the artist scrollbar must scroll into the discography"
+            );
+        });
+    }
+
+    // Playlists page + Playlist detail page
+    {
+        let mut fixture = Fixture::new(false);
+        let playlists: Vec<model::Playlist> = (0..60)
+            .map(|index| model::Playlist {
+                provider: model::Provider::Spotify,
+                source_id: format!("playlist-{index}"),
+                name: format!("Playlist {index}").into(),
+                owner: "Tester".into(),
+                artwork_url: None,
+                track_count: 60,
+            })
+            .collect();
+        fixture.update(|_, cx| {
+            services::AppServices::library(cx).update(cx, |library, cx| {
+                library.handle_backend_event(
+                    BackendEvent::LibraryLoaded {
+                        generation: 0,
+                        liked_tracks: vec![],
+                        playlists: playlists.clone(),
+                    },
+                    0,
+                    cx,
+                );
+            });
+        });
+        fixture.update(|window, cx| window.click("nav-playlist", cx));
+        let viewport = fixture.update(|window, _| {
+            assert!(window.try_find(("spotify-playlist", 0usize)).is_some());
+            window.find("playlist-scroll-viewport").bounds()
+        });
+        fixture.update(|window, cx| {
+            window.drag(
+                point(viewport.right() - px(6.), viewport.top() + px(16.)),
+                point(viewport.right() - px(6.), viewport.bottom() - px(40.)),
+                cx,
+            )
+        });
+        fixture.update(|window, _| {
+            assert!(
+                window.try_find(("spotify-playlist", 0usize)).is_none(),
+                "dragging the playlists scrollbar must scroll past the first playlist"
+            );
+        });
+
+        // Open a playlist from the sidebar and drag its scrollbar.
+        fixture.update(|window, cx| window.click(("sidebar-playlist", 0usize), cx));
+        let BackendCommand::LoadPlaylist { respond, .. } =
+            fixture.backend.commands.try_recv().unwrap()
+        else {
+            panic!("expected playlist tracks request");
+        };
+        respond
+            .send(Ok(model::PlaylistTrackPage {
+                source_offsets: (0..60).collect(),
+                tracks: (0..60).map(track).collect(),
+                total: 60,
+                next_offset: None,
+            }))
+            .unwrap();
+        fixture.update(|_, _| {});
+        fixture.update(|_, _| {});
+        let viewport = fixture.update(|window, _| {
+            assert!(window.try_find(("track-duration", 0usize)).is_some());
+            window.find("track-scroll-viewport").bounds()
+        });
+        fixture.update(|window, cx| {
+            window.drag(
+                point(viewport.right() - px(6.), viewport.top() + px(16.)),
+                point(viewport.right() - px(6.), viewport.bottom() - px(40.)),
+                cx,
+            )
+        });
+        fixture.update(|window, _| {
+            assert!(
+                window.try_find(("track-duration", 0usize)).is_none(),
+                "dragging the playlist scrollbar must scroll past the first track"
+            );
+        });
     }
 }
 
@@ -3480,6 +3690,30 @@ fn voice_play_cannot_be_turned_on_without_its_model_and_says_why() {
 }
 
 #[test]
+fn voice_wake_word_is_optional_by_default_and_can_be_required() {
+    let mut fixture = Fixture::new(true);
+    open_voice_settings(&mut fixture);
+    assert!(!voice_config(&mut fixture).require_wake_word);
+    fixture.update(|window, cx| {
+        assert_eq!(
+            window.find("settings-voice-wake-word").checked(),
+            Some(false)
+        );
+        window.click("settings-voice-wake-word", cx);
+    });
+    assert!(voice_config(&mut fixture).require_wake_word);
+    fixture.update(|window, cx| {
+        assert_eq!(
+            window.find("settings-voice-wake-word").checked(),
+            Some(true)
+        );
+        window.click("settings-voice-wake-word", cx);
+    });
+    assert!(!voice_config(&mut fixture).require_wake_word);
+    fixture.no_commands();
+}
+
+#[test]
 fn the_listening_animation_is_not_offered_while_it_is_switched_off() {
     let mut fixture = Fixture::new(true);
     open_voice_settings(&mut fixture);
@@ -4783,19 +5017,21 @@ fn artwork_cleanup_invalidates_cached_player_metadata_once_per_burst() {
 #[test]
 fn settings_tabs_show_one_group_at_a_time() {
     let mut fixture = Fixture::new(true);
-    // General is the default and holds appearance and playback.
+    // General is the default and holds appearance, local files and lyrics.
     fixture.update(|window, _| {
-        assert!(window.try_find("settings-autoplay").is_some());
+        assert!(window.try_find("settings-cover-gradient").is_some());
+        assert!(window.try_find("settings-autoplay").is_none());
         assert!(window.try_find("settings-clear-cache").is_none());
         assert!(window.try_find("settings-lastfm-connect").is_none());
     });
     fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
     fixture.update(|window, _| {
         assert!(window.try_find("settings-lastfm-connect").is_some());
-        assert!(window.try_find("settings-autoplay").is_none());
+        assert!(window.try_find("settings-cover-gradient").is_none());
     });
     fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
     fixture.update(|window, _| {
+        assert!(window.try_find("settings-autoplay").is_some());
         assert!(window.try_find("equalizer-graph").is_some());
         assert!(window.try_find("settings-clear-cache").is_none());
     });
@@ -4811,7 +5047,10 @@ fn settings_tabs_show_one_group_at_a_time() {
         assert!(window.try_find("settings-lastfm-connect").is_none());
     });
     fixture.update(|window, cx| window.click(("settings-tab", 0usize), cx));
-    fixture.update(|window, _| assert!(window.try_find("settings-autoplay").is_some()));
+    fixture.update(|window, _| {
+        assert!(window.try_find("settings-cover-gradient").is_some());
+        assert!(window.try_find("settings-autoplay").is_none());
+    });
     fixture.no_commands();
 }
 
@@ -5880,10 +6119,11 @@ fn settings_switches_between_the_built_in_player_and_spotifys() {
     }
     let _restore = RestoreEngine;
     let mut fixture = Fixture::new(true);
+    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
     fixture.update(|window, cx| {
         window.scroll(
             "settings-page",
-            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-560.))),
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-240.))),
             cx,
         );
     });
@@ -6862,9 +7102,26 @@ fn a_top_artist_on_the_profile_opens_that_artist() {
 
 // ---------------------------------------------------------------- equalizer
 
+fn scroll_to_equalizer(fixture: &mut Fixture) {
+    fixture.update(|window, cx| {
+        let position = window.find("settings-page").bounds().center();
+        window.dispatch_event(
+            gpui_kit::ScrollWheelEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+                modifiers: Default::default(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+}
+
 fn audio_fixture() -> Fixture {
     let mut fixture = Fixture::new(true);
     fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
+    scroll_to_equalizer(&mut fixture);
     fixture
 }
 
@@ -6962,6 +7219,7 @@ fn compare_plays_the_original_and_ends_with_the_tab() {
 
     // Leaving Settings ends it too.
     fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
+    scroll_to_equalizer(&mut fixture);
     fixture.update(|window, cx| window.click("settings-equalizer-compare", cx));
     assert!(fixture.comparing());
     fixture.update(|window, cx| window.click("nav-recent", cx));

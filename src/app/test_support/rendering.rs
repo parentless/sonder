@@ -593,7 +593,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                                     "Digital Audio (S/PDIF) (High Definition Audio Device)".into(),
                                     "A deliberately very long output device name that no sane driver would ever report but a stress test should still survive".into(),
                                 ],
-                                1000.,
+                                200.,
                                 cx,
                             )
                         });
@@ -849,6 +849,28 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .unwrap();
         }
         Scene::SettingsAudio | Scene::SettingsAudioShaped => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click(("settings-tab", 2usize), cx);
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+            cx.update_window(handle.into(), |_, window, cx| {
+                let position = window.find("settings-page").bounds().center();
+                window.dispatch_event(
+                    gpui_kit::ScrollWheelEvent {
+                        position,
+                        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+                        modifiers: Default::default(),
+                        touch_phase: gpui_kit::TouchPhase::Moved,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+        }
+        Scene::SettingsAutoplayOff => {
             cx.update_window(handle.into(), |_, window, cx| {
                 window.click(("settings-tab", 2usize), cx);
             })

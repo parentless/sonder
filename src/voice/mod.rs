@@ -29,6 +29,8 @@ pub(crate) struct Config {
     pub model: Model,
     /// Shows the listening animation over whatever is on screen.
     pub animation: bool,
+    /// Only act when the listener says "Sonder" first.
+    pub require_wake_word: bool,
 }
 
 impl Default for Config {
@@ -38,6 +40,7 @@ impl Default for Config {
             hotkey: Hotkey::default(),
             model: Model::Fast,
             animation: false,
+            require_wake_word: false,
         }
     }
 }

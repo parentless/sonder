@@ -44,6 +44,23 @@ const MONTHS: &[Month] = &[
                 date: "Dec 9, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.99",
+                        notes: &[
+                            Note(
+                                Better,
+                                "Voice play no longer requires saying “Sonder” first. Say a song or command straight away, or require it again in Settings.",
+                            ),
+                            Note(
+                                Better,
+                                "Playback settings — autoplay, streaming quality, output device, player, and volume normalization — now live together in the Audio tab.",
+                            ),
+                            Note(
+                                Fixed,
+                                "Scrollbars now show and stay inside bounds on Album, Artist, Playlists, Playlist, the sidebar, and playlist submenus.",
+                            ),
+                        ],
+                    },
+                    Release {
                         version: "0.8.98",
                         notes: &[Note(
                             New,

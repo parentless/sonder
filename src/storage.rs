@@ -553,6 +553,8 @@ impl Store {
                 .and_then(|key| crate::voice::Model::from_key(&key))
                 .unwrap_or(default.model),
             animation: self.preference("voice_animation")?.as_deref() == Some("true"),
+            require_wake_word: self.preference("voice_require_wake_word")?.as_deref()
+                == Some("true"),
         })
     }
 
@@ -569,6 +571,14 @@ impl Store {
             (
                 "voice_animation",
                 if config.animation { "true" } else { "false" },
+            ),
+            (
+                "voice_require_wake_word",
+                if config.require_wake_word {
+                    "true"
+                } else {
+                    "false"
+                },
             ),
         ] {
             transaction.execute(
@@ -1542,11 +1552,13 @@ mod tests {
             crate::voice::Config::default()
         );
         assert!(!store.voice_config().unwrap().enabled);
+        assert!(!store.voice_config().unwrap().require_wake_word);
         let config = crate::voice::Config {
             enabled: true,
             hotkey: crate::voice::Hotkey::from_keys(true, false, true, false, "f9").unwrap(),
             model: crate::voice::Model::ParakeetUnified,
             animation: true,
+            require_wake_word: true,
         };
         store.set_voice_config(&config).unwrap();
         assert_eq!(store.voice_config().unwrap(), config);

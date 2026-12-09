@@ -39,6 +39,7 @@ pub(super) struct TrackList {
     menu_generation: u64,
     /// Whether the "Add to playlist" list is out beside the open menu.
     submenu_open: bool,
+    submenu_scroll: gpui_kit::ScrollHandle,
     /// Album already on screen, whose "Go to album" entry would go nowhere.
     current_album_id: Option<String>,
     library: Entity<library::Library>,
@@ -75,6 +76,7 @@ impl TrackList {
             menu_position: None,
             menu_generation: 0,
             submenu_open: false,
+            submenu_scroll: gpui_kit::ScrollHandle::new(),
             current_album_id: None,
             library,
             player: services::AppServices::player(cx),
@@ -550,11 +552,17 @@ impl TrackList {
             ))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered && !this.submenu_open {
+                    this.submenu_scroll
+                        .set_offset(gpui_kit::point(px(0.), px(0.)));
                     this.submenu_open = true;
                     cx.notify();
                 }
             }))
             .on_click(cx.listener(|this, _, _, cx| {
+                if !this.submenu_open {
+                    this.submenu_scroll
+                        .set_offset(gpui_kit::point(px(0.), px(0.)));
+                }
                 this.submenu_open = true;
                 cx.notify();
             }));
@@ -567,49 +575,69 @@ impl TrackList {
                 .when(!flip_left, |flyout| flyout.left(relative(1.)).ml_1())
                 .when(flip_up, |flyout| flyout.bottom(px(-6.)))
                 .when(!flip_up, |flyout| flyout.top(px(-6.)))
-                .max_h(Rems(20.))
-                .overflow_y_scroll()
-                .children(targets.into_iter().enumerate().map(|(position, playlist)| {
-                    let chosen = playlist.clone();
-                    let track = track.clone();
-                    components::button(palette, ("track-menu-playlist-item", position))
-                        .test_support()
+                .child(
+                    div()
+                        .relative()
                         .w_full()
-                        .h(Rems(2.75))
-                        .flex_none()
-                        .px_2()
-                        .justify_start()
-                        .gap_2p5()
-                        .rounded_lg()
-                        .hover(|style| style.bg(rgb(palette.control_hover)))
-                        .child(components::artwork(
-                            palette,
-                            &self.image_cache,
-                            playlist.artwork_url.as_deref(),
-                            tokens::ArtworkSize {
-                                size: Rems(1.75),
-                                radius: Rems(0.25),
-                            },
-                            CadenceIcon::Playlist,
-                        ))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(tokens::BODY_TEXT)
-                                .child(playlist.name.clone()),
+                                .id(("track-menu-playlists-scroll", index))
+                                .flex()
+                                .flex_col()
+                                .max_h(Rems(20.))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.submenu_scroll)
+                                .children(targets.into_iter().enumerate().map(
+                                    |(position, playlist)| {
+                                        let chosen = playlist.clone();
+                                        let track = track.clone();
+                                        components::button(
+                                            palette,
+                                            ("track-menu-playlist-item", position),
+                                        )
+                                        .test_support()
+                                        .w_full()
+                                        .h(Rems(2.75))
+                                        .flex_none()
+                                        .px_2()
+                                        .justify_start()
+                                        .gap_2p5()
+                                        .rounded_lg()
+                                        .hover(|style| style.bg(rgb(palette.control_hover)))
+                                        .child(components::artwork(
+                                            palette,
+                                            &self.image_cache,
+                                            playlist.artwork_url.as_deref(),
+                                            tokens::ArtworkSize {
+                                                size: Rems(1.75),
+                                                radius: Rems(0.25),
+                                            },
+                                            CadenceIcon::Playlist,
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(tokens::BODY_TEXT)
+                                                .child(playlist.name.clone()),
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.menu_open = None;
+                                                this.submenu_open = false;
+                                                cx.emit(PageEvent::AddToPlaylist {
+                                                    playlist: chosen.clone(),
+                                                    track: track.clone(),
+                                                });
+                                                cx.notify();
+                                            }),
+                                        )
+                                    },
+                                )),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.menu_open = None;
-                            this.submenu_open = false;
-                            cx.emit(PageEvent::AddToPlaylist {
-                                playlist: chosen.clone(),
-                                track: track.clone(),
-                            });
-                            cx.notify();
-                        }))
-                }))
+                        .child(components::scrollbar(&self.submenu_scroll)),
+                )
         });
         div()
             .relative()
@@ -1017,11 +1045,7 @@ impl Render for TrackList {
                         .min_h_0()
                         .mr(px(16.)),
                     )
-                    .child(
-                        gpui_kit::base::Scrollbar::vertical(&self.scroll)
-                            .viewport_from_layout()
-                            .mode(gpui_kit::base::ScrollbarMode::Always),
-                    ),
+                    .child(components::scrollbar(&self.scroll)),
             )
     }
 }
@@ -1151,12 +1175,13 @@ impl PageRows {
         top.item_ix.saturating_sub(ROWS_BEFORE)..(top.item_ix + rows).saturating_sub(ROWS_BEFORE)
     }
 
-    /// The scrolling list, with its scrollbar in the column on the right.
-    pub(super) fn view<P: 'static>(
+    /// The scrolling list without its scrollbar, for pages that layer a top
+    /// scrim between the rows and the scrollbar.
+    pub(super) fn list<P: 'static>(
         &self,
         cx: &mut Context<P>,
         item: impl Fn(&mut P, usize, &mut Window, &mut Context<P>) -> AnyElement + 'static,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + gpui_kit::ParentElement {
         div()
             .id("track-scroll-viewport")
             .test_support()
@@ -1170,11 +1195,20 @@ impl PageRows {
                 )
                 .size_full(),
             )
-            .child(
-                gpui_kit::base::Scrollbar::vertical(&self.state)
-                    .viewport_from_layout()
-                    .mode(gpui_kit::base::ScrollbarMode::Always),
-            )
+    }
+
+    /// The scrollbar overlay for [`Self::list`].
+    pub(super) fn scrollbar(&self) -> Div {
+        components::scrollbar(&self.state)
+    }
+
+    /// The scrolling list, with its scrollbar in the column on the right.
+    pub(super) fn view<P: 'static>(
+        &self,
+        cx: &mut Context<P>,
+        item: impl Fn(&mut P, usize, &mut Window, &mut Context<P>) -> AnyElement + 'static,
+    ) -> impl IntoElement {
+        self.list(cx, item).child(self.scrollbar())
     }
 }
 
@@ -1183,6 +1217,7 @@ pub(super) struct PlaylistList {
     /// Set by `show`, which always runs before the list is first painted.
     id: Option<ElementId>,
     playlists: Arc<[model::Playlist]>,
+    scroll: gpui_kit::UniformListScrollHandle,
     image_cache: Entity<image_cache::BoundedImageCache>,
 }
 
@@ -1193,6 +1228,7 @@ impl PlaylistList {
         Self {
             id: None,
             playlists: Arc::default(),
+            scroll: gpui_kit::UniformListScrollHandle::new(),
             image_cache: services::AppServices::image_cache(cx),
         }
     }
@@ -1210,6 +1246,9 @@ impl PlaylistList {
         if self.id == id && Arc::ptr_eq(&self.playlists, &playlists) {
             return;
         }
+        if self.id != id {
+            self.scroll = gpui_kit::UniformListScrollHandle::new();
+        }
         self.id = id;
         self.playlists = playlists;
         cx.notify();
@@ -1220,6 +1259,9 @@ impl Render for PlaylistList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
         div()
+            .id("playlist-scroll-viewport")
+            .test_support()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
@@ -1252,8 +1294,11 @@ impl Render for PlaylistList {
                             .collect()
                     }),
                 )
+                .track_scroll(&self.scroll)
                 .flex_1()
-                .min_h_0(),
+                .min_h_0()
+                .mr(px(16.)),
             )
+            .child(components::scrollbar(&self.scroll))
     }
 }

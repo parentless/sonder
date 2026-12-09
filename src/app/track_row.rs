@@ -857,6 +857,7 @@ impl RenderOnce for PlaylistRow {
             self.playlist.track_count, self.playlist.owner
         );
         components::button(palette, ("spotify-playlist", self.index))
+            .test_support()
             .w_full()
             .h(tokens::PLAYLIST_ROW_HEIGHT)
             .px_3()

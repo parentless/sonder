@@ -95,20 +95,57 @@ pub(crate) enum Command {
 /// How the model may hear "Sonder". Close misspellings are caught by sound.
 const WAKE_WORDS: &[&str] = &["sonder", "thunder", "sundar", "sandor", "sounder"];
 
+fn is_wake_word(word: &str) -> bool {
+    word.chars().count() >= 4
+        && (WAKE_WORDS.contains(&word)
+            || similarity("sonder", word) >= 0.7
+            || sound("sonder") == sound(word))
+}
+
+fn starts_with_lead_in(text: &str) -> bool {
+    LEAD_INS.iter().any(|prefix| {
+        text == *prefix
+            || text
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(' '))
+    })
+}
+
+fn normalize_transcript(transcript: &str) -> String {
+    let lowered = strip_noise(transcript).to_lowercase();
+    let joined = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
+    trim_punctuation(&joined).to_owned()
+}
+
 /// What follows the wake word, or `None` when "Sonder" was not said first:
 /// then nothing was meant for the app and nothing is done. Close mishearings
 /// of the name count.
 pub(crate) fn addressed(transcript: &str) -> Option<String> {
-    let lowered = strip_noise(transcript).to_lowercase();
-    let text = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
-    let text = trim_punctuation(&text);
-    let (first, rest) = text.split_once(' ').unwrap_or((text, ""));
+    let text = normalize_transcript(transcript);
+    let (first, rest) = text.split_once(' ').unwrap_or((&text, ""));
     let first = trim_punctuation(first);
-    let close = first.chars().count() >= 4
-        && (WAKE_WORDS.contains(&first)
-            || similarity("sonder", first) >= 0.7
-            || sound("sonder") == sound(first));
-    close.then(|| trim_punctuation(rest).to_owned())
+    is_wake_word(first).then(|| trim_punctuation(rest).to_owned())
+}
+
+/// What was spoken when the wake word is optional. Strips a leading "Sonder"
+/// (or a close mishearing before a player command or lead-in) if present, and
+/// returns `None` when nothing remains after removing non-speech tokens.
+pub(crate) fn spoken(transcript: &str) -> Option<String> {
+    let text = normalize_transcript(transcript);
+    if text.is_empty() {
+        return None;
+    }
+    if let Some((first, rest)) = text.split_once(' ') {
+        let first = trim_punctuation(first);
+        let rest = trim_punctuation(rest);
+        let strip = !rest.is_empty()
+            && (first == "sonder"
+                || (is_wake_word(first) && (command(rest).is_some() || starts_with_lead_in(rest))));
+        if strip {
+            return Some(rest.to_owned());
+        }
+    }
+    Some(text)
 }
 
 /// A number said as digits ("50") or in words ("fifty", "one hundred").
@@ -806,6 +843,37 @@ mod tests {
             Some("pause please".into())
         );
         assert_eq!(addressed("sonder"), Some(String::new()));
+    }
+
+    #[test]
+    fn without_a_required_wake_word_sonder_is_optional() {
+        assert_eq!(
+            spoken("play blinding lights"),
+            Some("play blinding lights".into())
+        );
+        assert_eq!(spoken("pause"), Some("pause".into()));
+        assert_eq!(spoken("volume 40"), Some("volume 40".into()));
+        assert_eq!(spoken("Sonder, play."), Some("play".into()));
+        assert_eq!(
+            spoken("Sonder play blinding lights"),
+            Some("play blinding lights".into())
+        );
+        assert_eq!(spoken("Sunder pause please"), Some("pause please".into()));
+        assert_eq!(
+            spoken("Thunder play blinding lights"),
+            Some("play blinding lights".into())
+        );
+        // Song titles that sound like the wake word stay intact when no command follows.
+        assert_eq!(
+            spoken("Thunder by Imagine Dragons"),
+            Some("thunder by imagine dragons".into())
+        );
+        assert_eq!(
+            spoken("Wonder by Shawn Mendes"),
+            Some("wonder by shawn mendes".into())
+        );
+        assert_eq!(spoken("[BLANK_AUDIO]"), None);
+        assert_eq!(spoken("  (music)  "), None);
     }
 
     #[test]
