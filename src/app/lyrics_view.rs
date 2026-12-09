@@ -33,6 +33,44 @@ const NOW_PLAYING_COVER: tokens::ArtworkSize = tokens::ArtworkSize {
 const NOW_PLAYING_MIN_WIDTH: f32 = 62.;
 /// Where the current line sits, as a share of the height.
 const CURRENT_AT: f32 = 0.34;
+/// How far (in pixels) the column may sit from where it last placed itself
+/// before the listener is taken to have moved it with the wheel or the bar.
+const MOVED_BY_LISTENER: f32 = 2.;
+/// Scrolling back to within this many pixels of the current line hands the
+/// column back to the song.
+const CAUGHT_UP: f32 = 6.;
+/// How long the column takes to glide back to the current line.
+const RETURN_GLIDE: Duration = Duration::from_millis(320);
+/// While the listener browses, lines far from the current one are held at least
+/// this strong, so the words they came to read stay legible.
+const BROWSING_STRENGTH: f32 = 0.62;
+/// How wide the side panel is until the listener drags its edge, and the
+/// limits of that drag (in rems). It never takes more than `PANEL_MAX_SHARE`
+/// of the window, so the page behind it stays usable.
+const PANEL_DEFAULT: f32 = 26.25;
+const PANEL_MIN: f32 = 20.;
+const PANEL_MAX: f32 = 52.;
+const PANEL_MAX_SHARE: f32 = 0.6;
+/// The strip along the panel's edge that takes the drag, in pixels.
+const PANEL_GRAB: f32 = 8.;
+
+/// The panel's width in rems for a pointer at `pointer` (pixels from the left
+/// of a window `viewport` wide), kept within what the window can spare.
+fn panel_rems(pointer: f32, viewport: f32, rem: f32) -> f32 {
+    limit_panel((viewport - pointer) / rem, viewport, rem)
+}
+
+fn limit_panel(rems: f32, viewport: f32, rem: f32) -> f32 {
+    let most = (viewport * PANEL_MAX_SHARE / rem).clamp(PANEL_MIN, PANEL_MAX);
+    rems.clamp(PANEL_MIN, most)
+}
+
+/// Payload for the drag on the panel's edge. gpui delivers pointer moves
+/// during a drag even once the pointer leaves the hitbox, which a plain
+/// mouse-move handler would not.
+#[derive(Clone)]
+struct PanelEdgeDrag;
+
 /// The panel arriving: it fades in while sliding in from the right edge.
 pub(super) const PANEL_ENTER: Duration = Duration::from_millis(220);
 pub(super) const PANEL_SLIDE: f32 = 24.;
@@ -91,6 +129,9 @@ pub(super) struct LyricsPane {
     /// holds that back, and `rippling` is when it began.
     waiting: bool,
     rippling: Option<Instant>,
+    /// The side panel's width in rems, and whether its edge is being dragged.
+    panel_width: f32,
+    resizing: bool,
     _player_events: Subscription,
 }
 
@@ -113,6 +154,14 @@ struct Motion {
     /// placed from where lines were laid out on the previous frame, so the
     /// last frame of a glide leaves it a pixel or so off the final sizes.
     trailing: u8,
+    /// Where the column was last placed (its scroll offset, in pixels). If it
+    /// is anywhere else at the next draw, the listener moved it.
+    placed: Option<f32>,
+    /// The listener has scrolled away with the wheel or the scrollbar, so the
+    /// column stays where they left it until they return to the current line.
+    browsing: bool,
+    /// The glide back to the current line: when it began and where it began.
+    returning: Option<(Instant, f32)>,
 }
 
 impl Default for Motion {
@@ -124,8 +173,18 @@ impl Default for Motion {
             settling: 0,
             unmeasured: 0,
             trailing: 0,
+            placed: None,
+            browsing: false,
+            returning: None,
         }
     }
+}
+
+/// Which way the current line lies from where the listener has scrolled to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Live {
+    Above,
+    Below,
 }
 
 /// Type sizes for one way of showing the lines.
@@ -177,7 +236,41 @@ impl LyricsPane {
             left: None,
             waiting: false,
             rippling: None,
+            panel_width: services::AppServices::lyrics_panel_width(cx).unwrap_or(PANEL_DEFAULT),
+            resizing: false,
         }
+    }
+
+    fn resize_to(&mut self, pointer: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let width = panel_rems(
+            f32::from(pointer),
+            f32::from(window.viewport_size().width),
+            f32::from(window.rem_size()),
+        );
+        self.resizing = true;
+        if (width - self.panel_width).abs() > f32::EPSILON {
+            self.panel_width = width;
+            cx.notify();
+        }
+    }
+
+    /// The drag is over: keep the width for next time.
+    fn end_resize(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.resizing) {
+            return;
+        }
+        let width = self.panel_width;
+        if let Some(result) = services::AppServices::set_lyrics_panel_width(width, cx) {
+            services::preference_save_error("lyrics panel width", result);
+        }
+        cx.notify();
+    }
+
+    /// Double-clicking the edge puts the panel back to its usual width.
+    fn reset_width(&mut self, cx: &mut Context<Self>) {
+        self.panel_width = PANEL_DEFAULT;
+        self.resizing = true;
+        self.end_resize(cx);
     }
 
     /// Forgets where the lines were, so the next draw places them afresh.
@@ -193,7 +286,12 @@ impl LyricsPane {
 
     #[cfg(test)]
     pub(super) fn gliding(&self) -> bool {
-        self.motion.moving || self.motion.settling > 0
+        self.motion.moving || self.motion.settling > 0 || self.motion.returning.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn browsing(&self) -> bool {
+        self.motion.browsing
     }
 
     /// The pane was just opened: place the lines without a glide.
@@ -367,6 +465,24 @@ impl LyricsPane {
     fn seek(&mut self, position_ms: u32, cx: &mut Context<Self>) {
         self.player
             .update(cx, |player, cx| player.seek(position_ms, cx));
+        // The listener has picked a line to hear, so follow the song from there.
+        self.return_to_live(cx);
+    }
+
+    /// Hands the column back to the song: it glides from wherever the listener
+    /// left it to the current line, and follows from there.
+    fn return_to_live(&mut self, cx: &mut Context<Self>) {
+        if !self.motion.browsing {
+            return;
+        }
+        self.motion.browsing = false;
+        let from = f32::from(self.scroll.offset().y);
+        // The glide begins where the listener left the column, which is not
+        // where it was last placed, but it is not them moving it again.
+        self.motion.placed = Some(from);
+        self.motion.returning =
+            (!cx.reduce_motion()).then(|| (cx.background_executor().now(), from));
+        cx.notify();
     }
 
     fn note(palette: CadencePalette, text: &'static str) -> Div {
@@ -523,6 +639,7 @@ impl LyricsPane {
             self.motion.moving = false;
             style_anchor as f32
         };
+        let mut live = None;
         if laid_out {
             self.motion.unmeasured = 0;
             // The point between two lines the view is centred on, so the column
@@ -532,7 +649,52 @@ impl LyricsPane {
             let upper = whole as isize;
             if let (Some(top), Some(next)) = (top_of(upper), top_of(upper + 1)) {
                 let at = top + (next - top) * between;
-                self.scroll.set_offset(point(px(0.), anchor_y - at));
+                let want = anchor_y - at;
+                let want = f32::from(want);
+                let now_at = f32::from(self.scroll.offset().y);
+                // Nothing else moves the column but this view, so a column that
+                // is not where it was left has been scrolled by the listener,
+                // with the wheel or the scrollbar. Leave it there.
+                if !self.motion.browsing
+                    && self
+                        .motion
+                        .placed
+                        .is_some_and(|placed| (now_at - placed).abs() > MOVED_BY_LISTENER)
+                {
+                    self.motion.browsing = true;
+                    self.motion.returning = None;
+                }
+                // Scrolling back to the current line hands the column back.
+                if self.motion.browsing && (now_at - want).abs() <= CAUGHT_UP {
+                    self.motion.browsing = false;
+                }
+                if self.motion.browsing {
+                    live = Some(if now_at < want {
+                        Live::Above
+                    } else {
+                        Live::Below
+                    });
+                } else {
+                    let y = match self.motion.returning {
+                        Some((began, from)) => {
+                            let elapsed = cx
+                                .background_executor()
+                                .now()
+                                .saturating_duration_since(began);
+                            let eased = progress(elapsed, Duration::ZERO, RETURN_GLIDE);
+                            if elapsed >= RETURN_GLIDE {
+                                self.motion.returning = None;
+                                want
+                            } else {
+                                window.request_animation_frame();
+                                from + (want - from) * eased
+                            }
+                        }
+                        None => want,
+                    };
+                    self.scroll.set_offset(point(px(0.), px(y)));
+                    self.motion.placed = Some(f32::from(self.scroll.offset().y));
+                }
             }
             if self.motion.moving {
                 self.motion.trailing = 2;
@@ -569,21 +731,65 @@ impl LyricsPane {
             palette,
             synced: true,
         };
+        let browsing = self.motion.browsing;
         let mut children = Vec::with_capacity(count + 2);
         children.push(div().h(relative(CURRENT_AT)).flex_none().into_any_element());
         for index in 0..count {
             let (size, strength) = look_at(index as f32 - focus);
+            // Someone scrolling the lyrics has come to read them, so no line
+            // fades out of reach. The current one stays the largest, which is
+            // where the song is.
+            let strength = if browsing {
+                strength.max(BROWSING_STRENGTH)
+            } else {
+                strength
+            };
             let strength = strength * Self::arrival(age, index.abs_diff(focused));
             children.push(self.line(index, &lyrics.lines[index], Rems(size), strength, look, cx));
         }
         // Room below, so the last lines can still rise to the centre.
         children.push(div().h(relative(0.7)).flex_none().into_any_element());
+        // The way back sits at the edge the current line is past, pointing to it.
+        // The lyrics fade out behind it, so the pill never cuts through a word.
+        let back = live.map(|live| {
+            let (glyph, top) = match live {
+                Live::Above => (CadenceIcon::ChevronUp, true),
+                Live::Below => (CadenceIcon::ChevronDown, false),
+            };
+            let backdrop = rgb(palette.lyrics_backdrop);
+            let pill = div()
+                .w_full()
+                .h(px(64.))
+                .flex()
+                .justify_center()
+                .bg(backdrop.opacity(0.94))
+                .when(top, |band| band.pt_3())
+                .when(!top, |band| band.items_end().pb_3())
+                .child(
+                    components::icon_pill(palette, "lyrics-return", glyph, "Back to live", true)
+                        .test_support()
+                        .shadow_lg()
+                        .on_click(cx.listener(|this, _, _, cx| this.return_to_live(cx))),
+                );
+            let fade = div().w_full().h(px(40.)).bg(gpui_kit::linear_gradient(
+                if top { 180. } else { 0. },
+                gpui_kit::linear_color_stop(backdrop.opacity(0.94), 0.),
+                gpui_kit::linear_color_stop(backdrop.opacity(0.), 1.),
+            ));
+            let edge = div().absolute().left_0().right_0().flex().flex_col();
+            if top {
+                edge.top_0().child(pill).child(fade)
+            } else {
+                edge.bottom_0().child(fade).child(pill)
+            }
+        });
         div()
             .relative()
             .size_full()
             .child(
                 div()
                     .id("lyrics-scroll")
+                    .test_support()
                     .size_full()
                     .flex()
                     .flex_col()
@@ -592,6 +798,7 @@ impl LyricsPane {
                     .opacity(if shown { 1. } else { 0. })
                     .children(children),
             )
+            .children(back)
             .child(components::scrollbar(&self.scroll))
             .into_any_element()
     }
@@ -829,7 +1036,11 @@ impl Render for LyricsPane {
         } else {
             container("lyrics-panel")
                 .right(px(-PANEL_SLIDE * (1. - arrival)))
-                .w(tokens::QUEUE_DRAWER_WIDTH)
+                .w(Rems(limit_panel(
+                    self.panel_width,
+                    f32::from(window.viewport_size().width),
+                    f32::from(window.rem_size()),
+                )))
                 .p_6()
                 .border_l_1()
                 .border_color(rgb(palette.border))
@@ -844,14 +1055,84 @@ impl Render for LyricsPane {
                         .child(heading),
                 )
                 .child(div().flex_1().min_h_0().mt_4().child(body))
+                .child(self.edge(palette, cx))
                 .into_any_element()
         }
+    }
+}
+
+impl LyricsPane {
+    /// The panel's left edge, which can be dragged to resize it. It shows
+    /// nothing until the pointer is over it, then a thin line.
+    fn edge(&self, palette: CadencePalette, cx: &mut Context<Self>) -> impl IntoElement {
+        let lit = self.resizing;
+        div()
+            .id("lyrics-resize")
+            .test_support()
+            .group("lyrics-resize")
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(PANEL_GRAB))
+            .flex()
+            .cursor(gpui_kit::CursorStyle::ResizeLeftRight)
+            .on_drag(PanelEdgeDrag, |_, _, _, cx| {
+                cx.new(|_| scrubber::NoDragPreview)
+            })
+            .on_drag_move(cx.listener(
+                |this, event: &gpui_kit::DragMoveEvent<PanelEdgeDrag>, window, cx| {
+                    this.resize_to(event.event.position.x, window, cx)
+                },
+            ))
+            .on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {
+                    if event.click_count >= 2 {
+                        this.reset_width(cx);
+                    }
+                }),
+            )
+            // Outside the drag handlers, so a frame that cannot start a drag
+            // can still end one that an earlier frame started.
+            .on_mouse_up(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, _: &gpui_kit::MouseUpEvent, _, cx| this.end_resize(cx)),
+            )
+            .on_mouse_up_out(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, _: &gpui_kit::MouseUpEvent, _, cx| this.end_resize(cx)),
+            )
+            .child(
+                div()
+                    .h_full()
+                    .w(px(2.))
+                    .bg(rgb(palette.focus_ring))
+                    .opacity(if lit { 0.9 } else { 0. })
+                    .group_hover("lyrics-resize", |line| line.opacity(0.9)),
+            )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_the_edge_sets_the_width_within_limits() {
+        // A 1600 px window at 16 px per rem: the pointer 480 px from the right
+        // edge is 30 rems.
+        assert_eq!(panel_rems(1120., 1600., 16.), 30.);
+        // Too narrow, and too wide for the window: 60% of 1600 is 60 rems, but
+        // the panel stops at its own maximum.
+        assert_eq!(panel_rems(1500., 1600., 16.), PANEL_MIN);
+        assert_eq!(panel_rems(0., 1600., 16.), PANEL_MAX);
+        // A small window gives the panel at most its share, and a tiny one
+        // never goes below the minimum.
+        assert_eq!(panel_rems(0., 1000., 16.), 37.5);
+        assert_eq!(panel_rems(0., 640., 16.), 24.);
+        assert_eq!(panel_rems(0., 400., 16.), PANEL_MIN);
+    }
 
     #[test]
     fn the_line_being_sung_arrives_first_and_the_rest_follow_outward() {

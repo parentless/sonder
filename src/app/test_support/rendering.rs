@@ -66,6 +66,14 @@ enum Scene {
     SettingsLocalFiles,
     Lyrics,
     NowPlaying,
+    /// Scrolled down with the wheel, reading what comes next.
+    LyricsAhead,
+    /// Scrolled up with the wheel, rereading what was sung.
+    LyricsBehind,
+    /// Scrolled by dragging the scrollbar.
+    LyricsBar,
+    /// The Now playing page, scrolled down with the wheel.
+    NowPlayingAhead,
     Setup,
     SetupFilled,
     PremiumRequired,
@@ -641,7 +649,12 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                             .update(cx, |settings, cx| settings.show_local_files(cx));
                     }
                 }
-                Scene::Lyrics | Scene::NowPlaying => {
+                Scene::Lyrics
+                | Scene::NowPlaying
+                | Scene::LyricsAhead
+                | Scene::LyricsBehind
+                | Scene::LyricsBar
+                | Scene::NowPlayingAhead => {
                     services::AppServices::player(cx).update(cx, |player, cx| {
                         player.handle_backend_event(
                             BackendEvent::PlaybackSnapshotLoaded {
@@ -653,7 +666,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                         );
                     });
                     workspace.player_bar.update(cx, |bar, cx| {
-                        if matches!(scene, Scene::NowPlaying) {
+                        if matches!(scene, Scene::NowPlaying | Scene::NowPlayingAhead) {
                             bar.show_now_playing(cx);
                         } else {
                             bar.set_lyrics_open(true, cx);
@@ -1300,7 +1313,12 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                 press_key(&mut cx, handle.into(), &character.to_string());
             }
         }
-        Scene::Lyrics | Scene::NowPlaying => {
+        Scene::Lyrics
+        | Scene::NowPlaying
+        | Scene::LyricsAhead
+        | Scene::LyricsBehind
+        | Scene::LyricsBar
+        | Scene::NowPlayingAhead => {
             // Invented words, timed so the song's 1:12 falls on the middle line.
             let lyrics = crate::lyrics::parse_synced(
                 "[00:20.00]Harbour lights are low tonight\n[00:26.00]The tide keeps count of what we lost\n[00:50.00]Paper boats on silver water\n[00:56.00]Drifting where the shoreline crossed\n[01:02.00]Hold the line, don't let it fray\n[01:08.00]Morning finds us on the sand\n[01:14.00]Salt and glass and slow return\n[01:20.00]Every wave a steady hand\n[01:26.00]We were never really lost\n[01:32.00]Only turning toward the sea\n[01:38.00]Sing it back and let it show",
@@ -1316,7 +1334,51 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                 }
             }
             assert!(answered, "the open lyrics ask for the song's words");
-            settle(&mut cx, handle.into());
+            // The column places itself over a few frames; let it settle on the
+            // current line before anyone scrolls it.
+            for _ in 0..6 {
+                settle(&mut cx, handle.into());
+            }
+            match scene {
+                Scene::LyricsAhead | Scene::NowPlayingAhead | Scene::LyricsBehind => {
+                    let pixels = if matches!(scene, Scene::LyricsBehind) {
+                        480.
+                    } else {
+                        -300.
+                    };
+                    cx.update_window(handle.into(), |_, window, cx| {
+                        window.dispatch_event(
+                            gpui_kit::ScrollWheelEvent {
+                                position: window.find("lyrics-scroll").bounds().center(),
+                                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(pixels))),
+                                ..Default::default()
+                            }
+                            .to_platform_input(),
+                            cx,
+                        );
+                    })
+                    .unwrap();
+                    for _ in 0..3 {
+                        settle(&mut cx, handle.into());
+                    }
+                }
+                Scene::LyricsBar => {
+                    cx.update_window(handle.into(), |_, window, cx| {
+                        let lines = window.find("lyrics-scroll").bounds();
+                        let x = lines.right() - px(8.);
+                        window.drag(
+                            point(x, lines.center().y),
+                            point(x, lines.center().y + px(200.)),
+                            cx,
+                        );
+                    })
+                    .unwrap();
+                    for _ in 0..3 {
+                        settle(&mut cx, handle.into());
+                    }
+                }
+                _ => settle(&mut cx, handle.into()),
+            }
         }
         Scene::LocalFiles
         | Scene::LinkEmpty
@@ -1635,6 +1697,26 @@ pub(crate) fn run() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/visual/baseline"));
     let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/ui-artifacts");
+    if std::env::args().any(|argument| argument == "--lyrics-browse-preview") {
+        let previews = artifacts.with_file_name("lyrics-browse-previews");
+        std::fs::create_dir_all(&previews).expect("preview directory");
+        for (name, scene, theme) in [
+            ("following", Scene::Lyrics, ThemePreference::Dark),
+            ("ahead-wheel", Scene::LyricsAhead, ThemePreference::Dark),
+            ("behind-wheel", Scene::LyricsBehind, ThemePreference::Dark),
+            ("scrollbar", Scene::LyricsBar, ThemePreference::Dark),
+            ("page-ahead", Scene::NowPlayingAhead, ThemePreference::Dark),
+            (
+                "ahead-wheel-light",
+                Scene::LyricsAhead,
+                ThemePreference::Light,
+            ),
+        ] {
+            let image = capture(scene, theme, 1280.);
+            save_artifact(&image, &previews.join(format!("{name}.png")));
+        }
+        return;
+    }
     if std::env::args().any(|argument| argument == "--rail-polish-preview") {
         let previews = artifacts.with_file_name("rail-polish-previews");
         std::fs::create_dir_all(&previews).unwrap();

@@ -729,6 +729,21 @@ impl AppServices {
         result
     }
 
+    /// The lyrics panel's width in rems, if the listener has dragged it.
+    pub(super) fn lyrics_panel_width(cx: &App) -> Option<f32> {
+        cx.global::<Self>()
+            .store
+            .as_ref()
+            .and_then(|store| store.lyrics_panel_width().ok().flatten())
+    }
+
+    pub(super) fn set_lyrics_panel_width(rems: f32, cx: &mut App) -> Option<anyhow::Result<()>> {
+        cx.global_mut::<Self>()
+            .store
+            .as_mut()
+            .map(|store| store.set_lyrics_panel_width(rems))
+    }
+
     pub(super) fn set_output_device(name: String, cx: &mut App) -> Option<anyhow::Result<()>> {
         let services = cx.global_mut::<Self>();
         let result = services

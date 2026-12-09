@@ -329,6 +329,27 @@ pub(super) fn pill(
         .child(label.into())
 }
 
+/// A [`pill`] with a glyph before its label.
+pub(super) fn icon_pill(
+    palette: CadencePalette,
+    id: impl Into<ElementId>,
+    glyph: CadenceIcon,
+    label: impl Into<SharedString>,
+    primary: bool,
+) -> Stateful<Div> {
+    let (hover_background, foreground) = if primary {
+        (rgb(palette.accent_hover), palette.surface)
+    } else {
+        (rgb(palette.control_hover), palette.text_primary)
+    };
+    pill_surface(palette, filled_button(palette, id), primary)
+        .gap_1p5()
+        .pl_3()
+        .hover(move |style| style.bg(hover_background))
+        .child(icon(glyph, Rems(1.), foreground))
+        .child(label.into())
+}
+
 /// A primary pill for an action already under way. It looks like [`pill`] at
 /// rest but is not a control, so it is neither a Tab stop nor hoverable.
 pub(super) fn pending_pill(

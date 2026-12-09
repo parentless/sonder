@@ -718,6 +718,18 @@ impl Store {
         self.set_preference("output_device", name)
     }
 
+    /// How wide the listener dragged the lyrics panel, in rems; `None` until
+    /// they have.
+    pub fn lyrics_panel_width(&self) -> Result<Option<f32>> {
+        Ok(self
+            .preference("lyrics_panel_width")?
+            .and_then(|value| value.parse().ok()))
+    }
+
+    pub fn set_lyrics_panel_width(&mut self, rems: f32) -> Result<()> {
+        self.set_preference("lyrics_panel_width", &rems.to_string())
+    }
+
     pub fn set_streaming_quality(&mut self, quality: StreamingQuality) -> Result<()> {
         self.set_preference("streaming_quality", &quality.kbps().to_string())
     }
@@ -1814,6 +1826,14 @@ mod tests {
         assert_eq!(read[0], presets[0]);
         store.set_preference("eq_presets", "not json").unwrap();
         assert!(store.equalizer_presets().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_lyrics_panel_width_is_kept_once_dragged() {
+        let mut store = Store::in_memory().unwrap();
+        assert_eq!(store.lyrics_panel_width().unwrap(), None);
+        store.set_lyrics_panel_width(31.5).unwrap();
+        assert_eq!(store.lyrics_panel_width().unwrap(), Some(31.5));
     }
 
     #[test]

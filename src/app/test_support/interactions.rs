@@ -5770,6 +5770,15 @@ impl Fixture {
             (lyrics.scroll_offset_y(), lyrics.gliding())
         })
     }
+
+    fn lyrics_browsing(&mut self) -> bool {
+        let workspace = self.workspace.clone().expect("workspace fixture");
+        self.update(|_, cx| {
+            let workspace = workspace.upgrade().expect("live workspace");
+            let lyrics = workspace.read(cx).lyrics.clone();
+            lyrics.read(cx).browsing()
+        })
+    }
 }
 
 #[test]
@@ -5884,6 +5893,116 @@ fn a_line_arriving_mid_glide_carries_on_without_stepping_back() {
         "the third line only rises to its place: {tops:?}"
     );
     assert!(!fixture.lyrics_scroll().1, "and then it goes quiet");
+}
+
+#[test]
+fn scrolling_the_lyrics_leaves_them_be_until_the_listener_goes_back_to_live() {
+    let mut fixture = Fixture::new(true);
+    fixture.play(track(0));
+    fixture.scroll_settings_to_the_end();
+    fixture.update(|window, cx| window.click("lyrics-toggle", cx));
+    let BackendCommand::LoadLyrics { respond, .. } = fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("expected a lyrics lookup")
+    };
+    let words = (0..20)
+        .map(|index| format!("[00:{:02}.00]Line number {index}", index * 3 + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    respond
+        .send(Ok(crate::lyrics::parse_synced(&words)))
+        .unwrap();
+    fixture.cx.run_until_parked();
+    let frames = |fixture: &mut Fixture, count: usize| {
+        for _ in 0..count {
+            fixture.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            fixture.cx.advance_clock(Duration::from_millis(16));
+        }
+    };
+    let wheel = |fixture: &mut Fixture, pixels: f32| {
+        fixture.update(|window, cx| {
+            window.dispatch_event(
+                gpui_kit::ScrollWheelEvent {
+                    position: window.find("lyrics-scroll").bounds().center(),
+                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(pixels))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+    };
+    frames(&mut fixture, 6);
+    // The song reaches the fifth line a line at a time, and the column follows.
+    for index in 0..5usize {
+        fixture.update(|window, cx| window.click(("lyric-line", index), cx));
+        let _ = fixture.backend.commands.try_recv();
+        frames(&mut fixture, 60);
+    }
+    frames(&mut fixture, 30);
+    let (live, _) = fixture.lyrics_scroll();
+    assert!(!fixture.lyrics_browsing());
+    fixture.update(|window, _| assert!(window.try_find("lyrics-return").is_none()));
+
+    // Reading ahead: the column stays where it was put, and the way back is at
+    // the top, pointing up to the line being sung.
+    wheel(&mut fixture, -150.);
+    frames(&mut fixture, 3);
+    assert!(fixture.lyrics_browsing());
+    let (browsed, _) = fixture.lyrics_scroll();
+    assert!(
+        (browsed - (live - 150.)).abs() < 1.,
+        "the wheel moved the column: {live} then {browsed}"
+    );
+    frames(&mut fixture, 30);
+    assert!(
+        (fixture.lyrics_scroll().0 - browsed).abs() < 0.5,
+        "the column is not pulled back while it is being read"
+    );
+    fixture.update(|window, _| {
+        let pill = window.find("lyrics-return").bounds();
+        let lines = window.find("lyrics-scroll").bounds();
+        assert!(pill.center().y < lines.center().y, "the live line is above");
+    });
+
+    // One click glides back to the line, and the way back goes.
+    fixture.update(|window, cx| window.click("lyrics-return", cx));
+    frames(&mut fixture, 40);
+    assert!(!fixture.lyrics_browsing());
+    // The song played on while it was being read, so the line being sung may be
+    // a later one: whichever it is, it is back at its place a third of the way
+    // down, where the column follows it.
+    fixture.update(|window, _| {
+        let lines = window.find("lyrics-scroll").bounds();
+        let anchor = f32::from(lines.size.height) * 0.34;
+        let found = (0..20usize).any(|index| {
+            window.try_find(("lyric-line", index)).is_some_and(|line| {
+                (f32::from(line.bounds().top() - lines.top()) - anchor).abs() < 2.
+            })
+        });
+        assert!(found, "a line sits at the current line's place");
+    });
+    assert!(!fixture.lyrics_scroll().1, "and the glide ends");
+    fixture.update(|window, _| assert!(window.try_find("lyrics-return").is_none()));
+
+    // Rereading what was sung: the way back is at the bottom, pointing down.
+    wheel(&mut fixture, 600.);
+    frames(&mut fixture, 3);
+    assert!(fixture.lyrics_browsing());
+    fixture.update(|window, _| {
+        let pill = window.find("lyrics-return").bounds();
+        let lines = window.find("lyrics-scroll").bounds();
+        assert!(pill.center().y > lines.center().y, "the live line is below");
+    });
+
+    // Choosing a line to hear takes the column back along with the song.
+    fixture.update(|window, cx| window.click(("lyric-line", 1usize), cx));
+    let _ = fixture.backend.commands.try_recv();
+    frames(&mut fixture, 60);
+    assert!(!fixture.lyrics_browsing());
+    fixture.update(|window, _| assert!(window.try_find("lyrics-return").is_none()));
 }
 
 #[test]

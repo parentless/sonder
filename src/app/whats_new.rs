@@ -44,6 +44,19 @@ const MONTHS: &[Month] = &[
                 date: "Dec 9, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.100",
+                        notes: &[
+                            Note(
+                                New,
+                                "Scroll the lyrics with the wheel or the bar and they stay where you left them. A “Back to live” button glides you to the line being sung.",
+                            ),
+                            Note(
+                                New,
+                                "The lyrics panel is resizable: drag its left edge. Double-click the edge to reset. Sonder remembers the width.",
+                            ),
+                        ],
+                    },
+                    Release {
                         version: "0.8.99",
                         notes: &[
                             Note(
