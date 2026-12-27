@@ -3655,6 +3655,55 @@ fn with_no_playlists_the_sidebar_offers_to_make_one_and_opens_it_once_made() {
 }
 
 #[test]
+fn new_offers_the_last_played_albums_where_playlists_will_go() {
+    let mut fixture = Fixture::new(false);
+    fixture.update(|window, cx| appearance::Appearance::set_style(ThemeStyle::New, window, cx));
+    library_without_playlists(&mut fixture);
+    fixture.update(|window, _| {
+        assert!(window.try_find("sidebar-create-playlist").is_none());
+        assert!(window.try_find("sidebar-jump-back").is_some());
+        assert!(window.try_find(("jump-back-album", 0usize)).is_none());
+    });
+    let played = |index: usize, album: &str| model::Track {
+        album_ref: Some(model::AlbumRef {
+            name: album.to_owned().into(),
+            source_id: Some(album.into()),
+            spotify_uri: None,
+            artwork_url: None,
+        }),
+        ..track(index)
+    };
+    fixture.update(|_, cx| {
+        services::AppServices::library(cx).update(cx, |library, cx| {
+            library.handle_backend_event(
+                BackendEvent::LocalStateLoaded {
+                    favorites: Vec::new(),
+                    pinned_playlists: Vec::new(),
+                    recently_played: vec![
+                        played(0, "first"),
+                        played(1, "first"),
+                        // No album page to open.
+                        track(2),
+                        played(3, "second"),
+                        played(4, "third"),
+                        played(5, "fourth"),
+                    ],
+                },
+                0,
+                cx,
+            );
+        });
+    });
+    fixture.update(|window, cx| {
+        assert!(window.try_find(("jump-back-album", 2usize)).is_some());
+        assert!(window.try_find(("jump-back-album", 3usize)).is_none());
+        window.click(("jump-back-album", 1usize), cx);
+    });
+    assert_eq!(fixture.route(), Route::Album);
+    assert_eq!(fixture.requested_album(), "second");
+}
+
+#[test]
 fn a_refused_playlist_says_why_keeps_the_dialog_and_escape_closes_it() {
     let mut fixture = Fixture::new(false);
     library_without_playlists(&mut fixture);
@@ -3962,6 +4011,95 @@ fn voice_play_cannot_be_turned_on_without_its_model_and_says_why() {
     // The reason is on the page, so the switch never fails silently.
     assert!(fixture.update(|window, _| window.try_find("settings-voice-error").is_some()));
     fixture.no_commands();
+}
+
+#[test]
+fn spoken_orders_reach_the_player() {
+    use crate::{app::voice_play, voice::command::command};
+    let mut fixture = Fixture::new(false);
+    let say = |fixture: &mut Fixture, words: &str| {
+        let order = command(words).expect("an order");
+        fixture.update(|_, cx| {
+            services::AppServices::player(cx)
+                .update(cx, |player, cx| voice_play::obey(player, order, cx))
+        })
+    };
+    fixture.update(|_, cx| {
+        services::AppServices::player(cx).update(cx, |player, cx| player.clear(cx));
+    });
+    // Volume needs no song; everything else does.
+    assert_eq!(say(&mut fixture, "volume 50"), Some("Volume 50.".into()));
+    assert_eq!(say(&mut fixture, "skip to the next song"), None);
+
+    fixture.player_event(BackendEvent::PlaybackContext {
+        current: track(3),
+        next: vec![track(4)],
+    });
+    while fixture.backend.commands.try_recv().is_ok() {}
+    for (words, line, volume) in [
+        ("lower the volume by 20 percent", "Volume 30.", 0.3),
+        ("turn it up a bit", "Volume 35.", 0.35),
+        ("turn it down 50", "Volume 0.", 0.),
+        ("turn it up to 90", "Volume 90.", 0.9),
+        ("a lot louder", "Volume 100.", 1.),
+        ("mute", "Muted.", 0.),
+        ("unmute", "Volume 100.", 1.),
+    ] {
+        assert_eq!(say(&mut fixture, words), Some(line.into()), "{words}");
+        let set = *fixture.backend.volume.borrow_and_update();
+        assert!((set - volume).abs() < 0.001, "{words}: {set}");
+    }
+    say(&mut fixture, "skip to next song");
+    assert!(matches!(
+        fixture.backend.commands.try_recv(),
+        Ok(BackendCommand::Next)
+    ));
+    say(&mut fixture, "go to previous song");
+    assert!(matches!(
+        fixture.backend.commands.try_recv(),
+        Ok(BackendCommand::Previous)
+    ));
+}
+
+#[test]
+fn a_spoken_song_joins_the_queue_or_plays_when_nothing_is_on() {
+    use crate::app::voice_play::{self, Place};
+    let mut fixture = Fixture::new(false);
+    let place = |fixture: &mut Fixture, place: Place| {
+        fixture.update(|_, cx| {
+            services::AppServices::player(cx).update(cx, |player, cx| {
+                voice_play::place_track(player, track(7), place, "", cx)
+            })
+        })
+    };
+    fixture.update(|_, cx| {
+        services::AppServices::player(cx).update(cx, |player, cx| player.clear(cx));
+    });
+    while fixture.backend.commands.try_recv().is_ok() {}
+    place(&mut fixture, Place::Queue { next: false }).expect("taken");
+    assert!(matches!(
+        fixture.backend.commands.try_recv(),
+        Ok(BackendCommand::PlayContext { .. })
+    ));
+    fixture.player_event(BackendEvent::PlaybackContext {
+        current: track(3),
+        next: vec![track(4)],
+    });
+    while fixture.backend.commands.try_recv().is_ok() {}
+    let line = place(&mut fixture, Place::Queue { next: false }).expect("taken");
+    assert!(
+        line.starts_with("Added ") && line.ends_with(" to the queue."),
+        "{line}"
+    );
+    assert!(matches!(
+        fixture.backend.commands.try_recv(),
+        Ok(BackendCommand::PlayAfterMany(tracks)) if tracks[0].source_id == "track-7"
+    ));
+    place(&mut fixture, Place::Queue { next: true }).expect("taken");
+    assert!(matches!(
+        fixture.backend.commands.try_recv(),
+        Ok(BackendCommand::PlayNext(next)) if next.source_id == "track-7"
+    ));
 }
 
 #[test]

@@ -736,25 +736,19 @@ impl Settings {
                             .text_size(tokens::BODY_TEXT)
                             .line_height(relative(1.45))
                             .text_color(rgb(palette.text_muted))
-                            .child(if config.require_wake_word {
-                                "“Sonder play” resumes. Add a song to play it."
+                            .child("Say it in your own words. For example:")
+                            .children(if config.require_wake_word {
+                                [
+                                    "“Sonder pause”, “Sonder next song”, “Sonder go back a song”",
+                                    "“Sonder add Africa by Toto to the queue”",
+                                    "“Sonder turn it down a bit”, “Sonder lower the volume by 20”, “Sonder volume 40”",
+                                ]
                             } else {
-                                "“Play” resumes. Add a song to play it."
-                            })
-                            .child(if config.require_wake_word {
-                                "“Sonder pause” pauses."
-                            } else {
-                                "“Pause” pauses."
-                            })
-                            .child(if config.require_wake_word {
-                                "“Sonder skip” skips."
-                            } else {
-                                "“Skip” skips."
-                            })
-                            .child(if config.require_wake_word {
-                                "“Sonder volume 40” sets the volume."
-                            } else {
-                                "“Volume 40” sets the volume."
+                                [
+                                    "“Pause”, “next song”, “go back a song”",
+                                    "“Add Africa by Toto to the queue”",
+                                    "“Turn it down a bit”, “lower the volume by 20”, “volume 40”",
+                                ]
                             }),
                     )
                     .child(

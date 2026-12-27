@@ -21,6 +21,30 @@ pub(super) enum SidebarEvent {
     DeletePlaylist(model::Playlist),
 }
 
+/// How many albums New offers while there are no playlists.
+const JUMP_BACK_ALBUMS: usize = 3;
+
+/// The albums most lately played, each once with its artist, leaving out the
+/// pinned ones already listed above and songs with no album page to open.
+fn jump_back_albums(
+    recent: &[model::Track],
+    pinned: &[model::Album],
+) -> Vec<(model::AlbumRef, SharedString)> {
+    let mut seen: HashSet<&str> = pinned
+        .iter()
+        .map(|album| album.source_id.as_str())
+        .collect();
+    recent
+        .iter()
+        .filter_map(|track| {
+            let album = track.album_ref.as_ref()?;
+            seen.insert(album.source_id.as_deref()?)
+                .then(|| (album.clone(), track.artist.clone()))
+        })
+        .take(JUMP_BACK_ALBUMS)
+        .collect()
+}
+
 /// A library route the rail links to.
 struct NavItem {
     id: &'static str,
@@ -521,6 +545,105 @@ impl Sidebar {
             natural,
             Rems(1.),
         )
+    }
+
+    /// New's stand-in for playlists: says there are none, then offers the
+    /// albums last played, or how to make one when nothing has been played.
+    fn jump_back_section(
+        &self,
+        albums: &[(model::AlbumRef, SharedString)],
+        row_pad: Rems,
+        progress: f32,
+        palette: CadencePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let origin = self.pinned_origin;
+        let section = div()
+            .id("sidebar-jump-back")
+            .test_support()
+            .px(row_pad)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .opacity(progress);
+        if albums.is_empty() {
+            return section
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_sm()
+                .child(
+                    div()
+                        .text_color(rgb(palette.text))
+                        .child("No playlists yet."),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(palette.text_muted))
+                        .child("Press + to make one."),
+                )
+                .into_any_element();
+        }
+        let rows = albums.iter().enumerate().map(|(index, (album, artist))| {
+            let album = album.clone();
+            let hover = new_look::veil(palette);
+            components::row_button(palette, ("jump-back-album", index))
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .justify_start()
+                .gap_2()
+                .py_1()
+                .rounded(new_look::ROW_RADIUS)
+                .hover(move |style| style.bg(hover))
+                .child(components::artwork(
+                    palette,
+                    &self.image_cache,
+                    album.artwork_url.as_deref(),
+                    tokens::SIDEBAR_PLAYLIST_ARTWORK,
+                    CadenceIcon::MusicNote,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        // The two lines read as one label.
+                        .line_height(relative(1.2))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_ellipsis()
+                                .line_clamp(1)
+                                .text_color(rgb(palette.text))
+                                .child(album.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_ellipsis()
+                                .line_clamp(1)
+                                .text_color(rgb(palette.text_muted))
+                                .child(artist.clone()),
+                        ),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(SidebarEvent::OpenAlbum {
+                        album: album.clone(),
+                        origin,
+                    })
+                }))
+        });
+        section
+            .child(
+                div()
+                    .text_sm()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_color(rgb(palette.text))
+                    .child("No playlists yet."),
+            )
+            .child(components::section_label(palette, "Jump back in").mt_3())
+            .children(rows)
+            .into_any_element()
     }
 
     /// Called once the notes are opened.
@@ -1236,6 +1359,10 @@ impl Sidebar {
         let albums_loaded = library.pinned_albums_loaded();
         // Nothing to list once the library has settled: offer the first one.
         let show_create = playlists.is_empty() && library.loaded();
+        // New has its + beside the heading, so the empty spot offers music to
+        // go back to instead of a second button.
+        let jump_back = (show_create && new_look)
+            .then(|| jump_back_albums(library.recently_played(), &pinned_albums));
         let catalog_changed = !Arc::ptr_eq(&self.playlist_source, &playlists);
         let pins_changed = !Arc::ptr_eq(&self.pinned_source, &pins)
             && self.pinned_source.as_ref() != pins.as_ref();
@@ -1600,6 +1727,8 @@ impl Sidebar {
                 )
             })
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::CreatePlaylist)));
+        let jump_back =
+            jump_back.map(|albums| self.jump_back_section(&albums, row_pad, progress, palette, cx));
         let create_section = div()
             .px(row_pad)
             .flex()
@@ -1616,11 +1745,7 @@ impl Sidebar {
                     .opacity(progress),
                 )
             })
-            .child(create_button)
-            .when(new_look, |section| section.opacity(progress));
-        // New's rail already has its own +, so the dashed button leaves with
-        // the labels there.
-        let show_dashed = !new_look || labels_shown;
+            .child(create_button);
         let (albums_in, albums_row_in) = self.albums_motion.at(now);
         let albums_section = (!self.albums_shown.is_empty() && albums_in > 0.)
             .then(|| self.albums_section(albums_in, albums_row_in, row_pad, progress, palette, cx));
@@ -1884,9 +2009,12 @@ impl Sidebar {
                     })
                     .children(albums_section)
                     .when(show_create, |panel| {
-                        panel
-                            .when(show_dashed, |panel| panel.child(create_section))
-                            .child(div().flex_1())
+                        match jump_back {
+                            // New's rail is too narrow to say what these are.
+                            Some(section) => panel.when(labels_shown, |panel| panel.child(section)),
+                            None => panel.child(create_section),
+                        }
+                        .child(div().flex_1())
                     })
                     .when(!show_pinned && !show_create, |panel| {
                         panel.child(div().flex_1())

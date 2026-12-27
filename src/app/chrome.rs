@@ -1018,39 +1018,39 @@ impl Toolbar {
             })
     }
 
-    /// New's back arrow. With somewhere to go it is a round button; with
-    /// nowhere, only the button's outline, which takes no click or focus.
+    /// New's back arrow: a flat icon like the sidebar's panel button beside
+    /// it. With nowhere to go it dims and takes no click or focus.
     fn back_slot(&self, palette: CadencePalette, cx: &mut Context<Self>) -> AnyElement {
         let own_controls = title_bar::own_window_controls(palette.style);
-        match self.back_target {
-            Some(origin) => new_look::button(
-                components::filled_button(palette, "detail-back")
-                    .size_10()
-                    .flex_none()
-                    .rounded_full(),
-                palette,
-                false,
-            )
-            .child(components::icon(
-                CadenceIcon::ChevronLeft,
-                tokens::CONTROL_ICON,
-                palette.text_primary,
-            ))
-            .test_support()
-            .when(own_controls, |back| back.occlude())
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(ToolbarEvent::Navigate(origin));
-            }))
-            .into_any_element(),
-            None => new_look::idle_back(palette)
+        let glyph = components::icon(CadenceIcon::ChevronLeft, tokens::CONTROL_ICON, palette.text);
+        let slot = match self.back_target {
+            Some(origin) => {
+                let hover = new_look::veil(palette);
+                components::control(palette, div().id("detail-back"))
+                    .test_support()
+                    .hover(move |style| style.bg(hover))
+                    .active(|style| style.opacity(0.82))
+                    .child(glyph)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ToolbarEvent::Navigate(origin));
+                    }))
+            }
+            None => div()
                 .id("detail-back")
                 .test_support()
-                .when(own_controls, |back| back.occlude())
                 .role(gpui_kit::Role::Button)
                 // GPUI has no disabled state to report, so the name says it.
                 .aria_label("Back, unavailable")
-                .into_any_element(),
-        }
+                .child(div().opacity(0.4).child(glyph)),
+        };
+        slot.size_10()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(new_look::ROW_RADIUS)
+            .when(own_controls, |back| back.occlude())
+            .into_any_element()
     }
 
     /// Keeps the docked artist name in step with the page's scroll in New,

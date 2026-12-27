@@ -28,6 +28,7 @@ Checked 2026-11-24 unless a row says otherwise.
 | Text size, weight, colour, ellipsis, line clamp | ✅ | `GP/styled.rs`. |
 | Text underline (solid, wavy), per-range colour and weight | ✅ | `text_decoration_*`; `StyledText::with_highlights` (used for search highlighting). |
 | Virtualised long lists | ✅ | `uniform_list`. |
+| Drag and drop between views | ✅ | `on_drag`, `drag_over`, `on_drop`, `GP/elements/div.rs:1620`, `:1191`, `:1229` in 0.3.9. Sonder uses `on_drag` for sliders and the lyrics edge only, so dropping is unproven here. Checked 2026-12-26, from source only. |
 | Overlays and menus above content | ✅ | `deferred`, `anchored`, `occlude`. |
 | Soft fade or mask over a picture | 🟡 | No mask in the style system. Build a small alpha picture on the CPU and stretch it over the image (`wash`, `src/app/artist_art.rs`). Checked 2026-12-24. |
 | Stretched picture without an edge line | 🟡 | A magnified image's last half-pixel can be sampled with its neighbour in the atlas and show as a line. Draw it past where it is wanted: a repeated-edge pad or a clear tail (`SIDE_OVER`, `WASH_TAIL`). Seen in Metal renders, 2026-12-24. |

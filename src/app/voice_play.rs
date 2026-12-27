@@ -7,12 +7,91 @@
 
 use super::*;
 use crate::voice::{
-    Config, HotkeyEvent, Model, capture, hook, model, query, sounds, transcribe, worker,
+    Config, HotkeyEvent, Model, capture, command, command::Command, hook, model, query, sounds,
+    transcribe, worker,
 };
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicBool, Ordering},
 };
+
+/// Where a song that was asked for goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Place {
+    Now,
+    /// Behind what is already queued by hand, or ahead of it with `next`.
+    Queue {
+        next: bool,
+    },
+}
+
+/// Does what was said to the player and says what was done. `None` when it
+/// needs a song and none is loaded.
+pub(super) fn obey(
+    player: &mut player::Player,
+    command: Command,
+    cx: &mut Context<player::Player>,
+) -> Option<SharedString> {
+    let volume = |player: &player::Player| (player.volume() * 100.).round() as i16;
+    match command {
+        // Volume needs no song; the rest need one.
+        Command::Volume(percent) => player.set_volume_percent(percent, cx),
+        Command::VolumeBy(points) => {
+            let percent = (volume(player) + i16::from(points)).clamp(0, 100);
+            player.set_volume_percent(percent as u8, cx);
+        }
+        Command::Mute if player.volume() > 0. => player.toggle_mute(cx),
+        Command::Unmute if player.volume() == 0. => player.toggle_mute(cx),
+        Command::Mute | Command::Unmute => {}
+        _ if player.now_playing().is_none() => return None,
+        Command::Play => player.set_playing(true, cx),
+        Command::Pause => player.set_playing(false, cx),
+        Command::Skip => player.next(cx),
+        Command::Previous => player.previous(cx),
+    }
+    Some(match command {
+        Command::Play => "Playing.".into(),
+        Command::Pause => "Paused.".into(),
+        Command::Skip => "Skipped.".into(),
+        Command::Previous => "Went back a song.".into(),
+        Command::Mute => "Muted.".into(),
+        Command::Volume(_) | Command::VolumeBy(_) | Command::Unmute => {
+            format!("Volume {}.", volume(player)).into()
+        }
+    })
+}
+
+/// Plays or queues `track` and says so, or `None` when the player could not
+/// take it. With nothing playing there is no queue to join, so it plays.
+pub(super) fn place_track(
+    player: &mut player::Player,
+    track: crate::model::Track,
+    place: Place,
+    source: &str,
+    cx: &mut Context<player::Player>,
+) -> Option<SharedString> {
+    let song = format!("{} by {}", track.title, track.artist);
+    let (taken, line) = match place {
+        Place::Queue { next } if player.now_playing().is_some() => {
+            if next {
+                (
+                    player.play_next(track, cx),
+                    format!("Playing {song} next{source}."),
+                )
+            } else {
+                (
+                    player.queue_tracks_after(vec![track], cx),
+                    format!("Added {song} to the queue{source}."),
+                )
+            }
+        }
+        _ => (
+            player.play_context(vec![track], 0, cx),
+            format!("Playing {song}{source}."),
+        ),
+    };
+    taken.then(|| line.into())
+}
 
 /// What Voice play is doing right now.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -382,38 +461,43 @@ impl VoicePlay {
                     }
                 };
                 // "pause", "skip", "volume 40", "play": the player itself.
-                if let Some(command) = query::command(&spoken) {
-                    let line: SharedString = match command {
-                        query::Command::Play => "Playing.".into(),
-                        query::Command::Pause => "Paused.".into(),
-                        query::Command::Skip => "Skipped.".into(),
-                        query::Command::Volume(percent) => format!("Volume {percent}.").into(),
-                    };
+                if let Some(command) = command::command(&spoken) {
                     let done = this
                         .update(cx, |voice, cx| {
-                            voice.generation == generation
-                                && player.update(cx, |player, cx| {
-                                    match command {
-                                        query::Command::Play => player.set_playing(true, cx),
-                                        query::Command::Pause => player.set_playing(false, cx),
-                                        query::Command::Skip => player.next(cx),
-                                        query::Command::Volume(percent) => {
-                                            player.set_volume_percent(percent, cx)
-                                        }
-                                    }
-                                    // Volume needs no song; the rest need one.
-                                    matches!(command, query::Command::Volume(_))
-                                        || player.now_playing().is_some()
-                                })
+                            (voice.generation == generation)
+                                .then(|| player.update(cx, |player, cx| obey(player, command, cx)))
+                                .flatten()
                         })
                         .map_err(|_| SharedString::default())?;
-                    return if done {
-                        Ok(Some(line))
-                    } else {
-                        Err("Nothing is playing yet.".into())
-                    };
+                    return done
+                        .map(Some)
+                        .ok_or_else(|| "Nothing is playing yet.".into());
                 }
-                let request = query::parse(&spoken).ok_or_else(|| {
+                let place = match command::queued(&spoken) {
+                    // "Add this to the queue": the song that is playing.
+                    Some(command::Queued { song: None, next }) => {
+                        let line = this
+                            .update(cx, |voice, cx| {
+                                if voice.generation != generation {
+                                    return None;
+                                }
+                                player.update(cx, |player, cx| {
+                                    let track = player.now_playing()?.clone();
+                                    place_track(player, track, Place::Queue { next }, "", cx)
+                                })
+                            })
+                            .map_err(|_| SharedString::default())?;
+                        return line
+                            .map(Some)
+                            .ok_or_else(|| "Nothing is playing yet.".into());
+                    }
+                    Some(command::Queued {
+                        song: Some(song),
+                        next,
+                    }) => Some((song, Place::Queue { next })),
+                    None => query::parse(&spoken).map(|song| (song, Place::Now)),
+                };
+                let (request, place) = place.ok_or_else(|| {
                     SharedString::from(if transcript.trim().is_empty() {
                         "Didn't catch that.".to_owned()
                     } else {
@@ -492,7 +576,6 @@ impl VoicePlay {
                     track.title,
                     released.elapsed()
                 );
-                let line = format!("Playing {} by {}{source}.", track.title, track.artist);
                 let label = match source {
                     " (local file)" => "LOCAL FILE",
                     " (from your library)" => "FROM YOUR LIBRARY",
@@ -501,10 +584,14 @@ impl VoicePlay {
                 let (title, artist) = (track.title.clone(), track.artist.clone());
                 let started = this
                     .update(cx, |voice, cx| {
-                        let started = voice.generation == generation
-                            && player
-                                .update(cx, |player, cx| player.play_context(vec![track], 0, cx));
-                        if started {
+                        let started = (voice.generation == generation)
+                            .then(|| {
+                                player.update(cx, |player, cx| {
+                                    place_track(player, track, place, source, cx)
+                                })
+                            })
+                            .flatten();
+                        if started.is_some() {
                             let heard = match &voice.stage {
                                 Stage::Working { heard, .. } => heard.clone(),
                                 _ => None,
@@ -522,11 +609,9 @@ impl VoicePlay {
                         started
                     })
                     .map_err(|_| SharedString::default())?;
-                if started {
-                    Ok(Some(line.into()))
-                } else {
-                    Err("Playback isn't connected yet.".into())
-                }
+                started
+                    .map(Some)
+                    .ok_or_else(|| "Playback isn't connected yet.".into())
             }
             .await;
             let _ = this.update(cx, |voice, cx| voice.finish(generation, outcome, cx));

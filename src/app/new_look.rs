@@ -443,30 +443,6 @@ pub(super) fn button<E: Styled + gpui_kit::StatefulInteractiveElement>(
         .focus_visible(move |style| style.shadow(focused))
 }
 
-/// The back arrow with nowhere to go: the round button's shape as a faint
-/// outline, so it is never taken for the sidebar's chevron beside it.
-pub(super) fn idle_back(palette: CadencePalette) -> Div {
-    let (fill, edge) = if palette.dark {
-        (0xFFFFFF0A, 0xFFFFFF21)
-    } else {
-        (0x00000008, 0x00000026)
-    };
-    div()
-        .size_10()
-        .flex_none()
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(rgba(fill))
-        .shadow(vec![line(edge).inset()])
-        .child(div().opacity(0.45).child(components::icon(
-            CadenceIcon::ChevronLeft,
-            tokens::CONTROL_ICON,
-            palette.text_primary,
-        )))
-}
-
 /// The filled part of a slider, running from dim to bright.
 pub(super) fn slider_fill<E: Styled>(element: E, palette: CadencePalette) -> E {
     let (from, to) = if palette.dark {

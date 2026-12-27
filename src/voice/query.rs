@@ -1,6 +1,7 @@
 //! Turns what was said into a Spotify search, and picks the song it meant from
 //! what Spotify found.
 
+use super::command::{command, queued, without_polite_start};
 use crate::model::Track;
 
 /// What the listener asked for.
@@ -22,13 +23,16 @@ impl Request {
 
 /// Things people say before the song's name.
 const LEAD_INS: &[&str] = &[
-    "can you please play",
-    "could you please play",
-    "can you play",
-    "could you play",
-    "please play",
+    "play a song called",
+    "play the song called",
+    "play the song",
     "i want to hear",
     "i wanna hear",
+    "i'd like to hear",
+    "let me hear",
+    "let's hear",
+    "let's listen to",
+    "throw on",
     "i want to listen to",
     "i wanna listen to",
     "put on",
@@ -61,7 +65,7 @@ const VERSION_WORDS: &[&str] = &[
 
 /// Removes what a speech model writes for sounds that are not words:
 /// `[BLANK_AUDIO]`, `(music)`, `*sigh*` and note symbols.
-fn strip_noise(text: &str) -> String {
+pub(super) fn strip_noise(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut closing: Option<char> = None;
     for character in text.chars() {
@@ -80,16 +84,6 @@ fn strip_noise(text: &str) -> String {
 
 fn trim_punctuation(text: &str) -> &str {
     text.trim_matches(|c: char| !c.is_alphanumeric())
-}
-
-/// What was said besides a song: a word for the player itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Command {
-    Play,
-    Pause,
-    Skip,
-    /// A volume from 0 to 100.
-    Volume(u8),
 }
 
 /// How the model may hear "Sonder". Close misspellings are caught by sound.
@@ -140,7 +134,10 @@ pub(crate) fn spoken(transcript: &str) -> Option<String> {
         let rest = trim_punctuation(rest);
         let strip = !rest.is_empty()
             && (first == "sonder"
-                || (is_wake_word(first) && (command(rest).is_some() || starts_with_lead_in(rest))));
+                || (is_wake_word(first)
+                    && (command(rest).is_some()
+                        || queued(rest).is_some()
+                        || starts_with_lead_in(rest))));
         if strip {
             return Some(rest.to_owned());
         }
@@ -148,111 +145,18 @@ pub(crate) fn spoken(transcript: &str) -> Option<String> {
     Some(text)
 }
 
-/// A number said as digits ("50") or in words ("fifty", "one hundred").
-fn number(words: &[&str]) -> Option<u8> {
-    const ONES: [&str; 20] = [
-        "zero",
-        "one",
-        "two",
-        "three",
-        "four",
-        "five",
-        "six",
-        "seven",
-        "eight",
-        "nine",
-        "ten",
-        "eleven",
-        "twelve",
-        "thirteen",
-        "fourteen",
-        "fifteen",
-        "sixteen",
-        "seventeen",
-        "eighteen",
-        "nineteen",
-    ];
-    const TENS: [&str; 8] = [
-        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-    ];
-    // "percent" and "a" ("a hundred") add nothing.
-    let words: Vec<&str> = words
-        .iter()
-        .copied()
-        .filter(|word| !matches!(*word, "percent" | "a" | "and" | "to" | "at"))
-        .collect();
-    match words.as_slice() {
-        [] => None,
-        [only] => {
-            if let Ok(value) = only.parse::<u32>() {
-                return u8::try_from(value).ok().filter(|value| *value <= 100);
-            }
-            if *only == "hundred" {
-                return Some(100);
-            }
-            if let Some(at) = ONES.iter().position(|word| word == only) {
-                return Some(at as u8);
-            }
-            TENS.iter()
-                .position(|word| word == only)
-                .map(|at| (at as u8 + 2) * 10)
-        }
-        ["one", "hundred"] => Some(100),
-        [tens, ones] => {
-            let tens = TENS.iter().position(|word| word == tens)? as u8 + 2;
-            let ones = ONES[1..10].iter().position(|word| word == ones)? as u8 + 1;
-            Some(tens * 10 + ones)
-        }
-        _ => None,
-    }
-}
-
-fn command_of(text: &str) -> Option<Command> {
-    let mut said = words(text);
-    while said.last().is_some_and(|word| {
-        matches!(
-            word.as_str(),
-            "please" | "now" | "song" | "track" | "this" | "it"
-        )
-    }) {
-        said.pop();
-    }
-    let said: Vec<&str> = said.iter().map(String::as_str).collect();
-    if let ["volume" | "set", rest @ ..] = said.as_slice() {
-        // "set volume to 40" and "volume 40".
-        let rest = match rest {
-            ["volume", rest @ ..] => rest,
-            rest => rest,
-        };
-        return number(rest).map(Command::Volume);
-    }
-    match said.as_slice() {
-        ["play"] | ["resume"] | ["continue"] | ["unpause"] | ["keep", "playing"] => {
-            Some(Command::Play)
-        }
-        ["pause"] | ["stop"] | ["hold"] | ["pause", "music"] | ["stop", "music"] => {
-            Some(Command::Pause)
-        }
-        ["skip"] | ["next"] | ["skip", "ahead"] => Some(Command::Skip),
-        _ => None,
-    }
-}
-
-/// "pause", "skip", "volume 40", "play": a word for the player, not a song.
-/// `text` is what followed "Sonder". "Play" alone carries on where it was;
-/// anything after "play" is a song to look up.
-pub(crate) fn command(text: &str) -> Option<Command> {
-    let lowered = strip_noise(text).to_lowercase();
-    let text = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
-    command_of(trim_punctuation(&text))
-}
-
 /// Reads "play blinding lights by the weeknd" as a title and an artist.
 /// `None` when nothing that sounds like a song was said.
 pub(crate) fn parse(transcript: &str) -> Option<Request> {
     let lowered = strip_noise(transcript).to_lowercase();
     let mut text = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
-    text = trim_punctuation(&text).to_owned();
+    text = trim_punctuation(&text).replace('’', "'");
+    // "Could you put on": manners go only when an order follows them, since
+    // "can you feel the love tonight" and "hey jude" are songs.
+    let ordered = without_polite_start(&text);
+    if starts_with_lead_in(ordered) {
+        text = ordered.to_owned();
+    }
     for lead in LEAD_INS {
         if let Some(rest) = text.strip_prefix(lead)
             && (rest.is_empty() || rest.starts_with(|c: char| !c.is_alphanumeric()))
@@ -291,7 +195,7 @@ pub(crate) fn parse(transcript: &str) -> Option<Request> {
 
 /// Lower-case words without punctuation. An apostrophe joins its word:
 /// "don't" is "dont", as people say it.
-fn words(text: &str) -> Vec<String> {
+pub(super) fn words(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut word = String::new();
     for character in text.chars() {
@@ -592,6 +496,28 @@ mod tests {
     }
 
     #[test]
+    fn asking_politely_is_not_part_of_the_title() {
+        for text in [
+            "could you please put on blinding lights by the weeknd",
+            "hey can you throw on blinding lights by the weeknd",
+            "I'd like to hear Blinding Lights by The Weeknd",
+            "can you play a song called blinding lights by the weeknd",
+            "play the song blinding lights by the weeknd",
+        ] {
+            assert_eq!(parse(text).unwrap().title, "blinding lights", "{text}");
+        }
+        // Songs that begin like a request keep their names.
+        for title in [
+            "can you feel the love tonight",
+            "hey jude",
+            "just the way you are",
+            "please please me",
+        ] {
+            assert_eq!(parse(title).unwrap().title, title);
+        }
+    }
+
+    #[test]
     fn the_last_by_splits_so_titles_with_by_survive() {
         let request = parse("Stand By Me by Ben E. King").unwrap();
         assert_eq!(request.title, "stand by me");
@@ -874,38 +800,6 @@ mod tests {
         );
         assert_eq!(spoken("[BLANK_AUDIO]"), None);
         assert_eq!(spoken("  (music)  "), None);
-    }
-
-    #[test]
-    fn sonder_and_a_word_is_a_command_for_the_player() {
-        for (said, expected) in [
-            ("play", Command::Play),
-            ("resume", Command::Play),
-            ("pause please", Command::Pause),
-            ("skip this song", Command::Skip),
-            ("next", Command::Skip),
-            ("volume 100", Command::Volume(100)),
-            ("volume 10", Command::Volume(10)),
-            ("Volume ten.", Command::Volume(10)),
-            ("volume fifty", Command::Volume(50)),
-            ("volume forty five", Command::Volume(45)),
-            ("volume one hundred", Command::Volume(100)),
-            ("set volume to 30 percent", Command::Volume(30)),
-            ("volume zero", Command::Volume(0)),
-        ] {
-            assert_eq!(command(said), Some(expected), "{said}");
-        }
-    }
-
-    #[test]
-    fn a_song_after_play_is_a_song_not_a_command() {
-        assert_eq!(command("play blinding lights"), None);
-        assert_eq!(command("skipping stones"), None);
-        assert_eq!(command("volume"), None);
-        assert_eq!(command("volume 150"), None);
-        let request = parse("play blinding lights by the weeknd").unwrap();
-        assert_eq!(request.title, "blinding lights");
-        assert_eq!(request.artist.as_deref(), Some("the weeknd"));
     }
 
     #[test]
