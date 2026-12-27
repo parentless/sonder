@@ -70,8 +70,6 @@ impl Workspace {
         self.walking_history = false;
     }
 
-    /// The cover the top of the page takes its colour from: the playlist's or
-    /// album's own, else the playing song's. The artist's page has its picture.
     /// Whether Apple's row has an artist's picture behind it right now.
     pub(in crate::app) fn apple_on_photo(&self, cx: &App) -> bool {
         let bar = self.player_bar.read(cx);
@@ -84,6 +82,8 @@ impl Workspace {
             && self.artist.read(cx).header_motion.read(cx).docked() < 0.5
     }
 
+    /// The cover the top of the page takes its colour from: the playlist's or
+    /// album's own, else the playing song's. The artist's page has its picture.
     fn apple_tint(
         &self,
         palette: CadencePalette,

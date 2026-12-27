@@ -9380,3 +9380,39 @@ fn apple_row_turns_solid_only_once_the_artists_name_has_left() {
     wheel(&mut fixture, -900.);
     assert_eq!(docked(&mut fixture), 1.);
 }
+
+#[test]
+fn apple_arrows_walk_back_to_home_and_forward_to_the_right_artist() {
+    let mut fixture = apple_fixture(1280.);
+    let workspace = fixture.workspace.clone().expect("workspace fixture");
+    let place = |fixture: &mut Fixture| {
+        fixture.update(|_, cx| {
+            let workspace = workspace.upgrade().unwrap();
+            let workspace = workspace.read(cx);
+            let artist = workspace.artist.read(cx).shown();
+            (
+                workspace.router.route(),
+                artist.and_then(|artist| artist.source_id),
+            )
+        })
+    };
+    // As the app does when it opens its window.
+    fixture.update(|_, cx| {
+        let workspace = workspace.upgrade().unwrap();
+        workspace.update(cx, |workspace, cx| workspace.navigate(Route::Home, cx));
+    });
+    open_new_artist(&mut fixture, "first", 3, None);
+    open_new_artist(&mut fixture, "second", 3, None);
+
+    fixture.update(|window, cx| window.click("detail-back", cx));
+    assert_eq!(place(&mut fixture), (Route::Artist, Some("first".into())));
+    fixture.update(|window, cx| window.click("detail-back", cx));
+    assert_eq!(place(&mut fixture).0, Route::Home);
+    // Nothing lies before Home.
+    fixture.update(|window, cx| window.click("detail-back", cx));
+    assert_eq!(place(&mut fixture).0, Route::Home);
+
+    fixture.update(|window, cx| window.click("history-forward", cx));
+    fixture.update(|window, cx| window.click("history-forward", cx));
+    assert_eq!(place(&mut fixture), (Route::Artist, Some("second".into())));
+}

@@ -310,7 +310,8 @@ impl TrackList {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        if self.hide_header {
+        // Apple heads every table the same way, Liked Songs included.
+        if self.hide_header && !palette.apple() {
             return div().into_any_element();
         }
         track_row::track_list_header(
