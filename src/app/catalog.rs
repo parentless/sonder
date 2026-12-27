@@ -967,6 +967,11 @@ fn backdrop_fade() -> &'static BackdropFade {
 }
 
 impl ArtistPage {
+    /// Which artist the page is showing, as it was asked for.
+    pub(super) fn shown(&self) -> Option<model::ArtistRef> {
+        self.reference.clone()
+    }
+
     pub(super) fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
         let track_list = cx.new(|cx| TrackList::new(cx).with_inline_rows().with_plays_column());
         let header_motion = cx.new(|cx| artist_header::ArtistHeader::new(cx));
@@ -2258,6 +2263,18 @@ pub(super) struct AlbumPage {
 impl EventEmitter<PageEvent> for AlbumPage {}
 
 impl AlbumPage {
+    /// Which album the page is showing, as it was asked for.
+    pub(super) fn shown(&self) -> Option<model::AlbumRef> {
+        self.reference.clone()
+    }
+
+    pub(super) fn cover_url(&self) -> Option<String> {
+        self.album
+            .as_ref()
+            .and_then(|album| album.artwork_url.clone())
+            .or_else(|| self.reference.as_ref()?.artwork_url.clone())
+    }
+
     pub(super) fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
         let track_list = cx.new(|cx| TrackList::new(cx).with_plays_column());
         Self {

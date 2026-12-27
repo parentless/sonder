@@ -31,7 +31,8 @@ SOFTWARE.
 
 ## Solar Icons
 
-The interface icons in `assets/icons/cadence` are from
+Unless listed under Lucide below, the interface icons in `assets/icons/cadence`
+are from
 [Solar Icons](https://www.figma.com/community/file/1166831539721848736) by
 480 Design, in the Linear and Bold styles, taken from the
 [Iconify](https://github.com/iconify/icon-sets) `solar` set. The glyphs are
@@ -41,6 +42,28 @@ Copyright (c) 480 Design
 
 Licensed under the
 [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/).
+
+## Lucide icons
+
+The `library`, `list-view`, `grid-view`, `shrink`, `expand`, `waveform`,
+`microphone` and `output-device` icons in `assets/icons/cadence` are from, or
+adapted from, [Lucide](https://github.com/lucide-icons/lucide).
+
+ISC License
+
+Copyright (c) Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
 
 ## GPUI Windows portability patch
 

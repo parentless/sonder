@@ -5,6 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod collections;
+pub(super) use collections::Collection;
+
 /// Debounce between revalidations, so rapid window switches coalesce. Short
 /// on purpose: a revalidation is a two-request head probe unless something
 /// changed, and Spotify's rate limit is a rolling 30-second window. Wall
@@ -47,6 +50,8 @@ pub(super) struct Library {
     /// does not refetch the whole library every time.
     refreshed_at: Option<SystemTime>,
     local: LocalFiles,
+    saved_albums: collections::SavedAlbums,
+    followed_artists: collections::FollowedArtists,
 }
 
 /// Music from folders on this computer. Empty, and never scanned, until the
@@ -101,6 +106,8 @@ impl Library {
             boot_refreshing: false,
             refreshed_at: None,
             local: LocalFiles::default(),
+            saved_albums: Default::default(),
+            followed_artists: Default::default(),
         }
     }
 
@@ -653,6 +660,8 @@ impl Library {
         self.set_liked_tracks(Arc::default());
         self.playlists = Arc::default();
         self.loaded = false;
+        self.saved_albums = Default::default();
+        self.followed_artists = Default::default();
         cx.notify();
     }
 

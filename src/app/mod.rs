@@ -234,6 +234,22 @@ impl CadencePalette {
         self.style == ThemeStyle::New
     }
 
+    /// Whether the Apple look is on: a bright window with the library at its
+    /// side.
+    fn apple(self) -> bool {
+        self.style == ThemeStyle::Apple
+    }
+
+    /// The fill of a page's own root. Apple's pages are clear, so the colour
+    /// washed behind the top row carries on behind them.
+    fn page_fill(self) -> gpui_kit::Rgba {
+        let mut fill = rgb(self.surface);
+        if self.apple() {
+            fill.a = 0.;
+        }
+        fill
+    }
+
     /// `classic`, or in another look the colour of words and glyphs on its
     /// primary fill.
     fn on_fill(self, classic: u32) -> u32 {
@@ -254,9 +270,9 @@ impl CadencePalette {
         }
     }
 
-    /// `classic`, or in Y2K the accent used for words.
+    /// `classic`, or in Y2K and Apple the accent used for words.
     fn marked(self, classic: u32) -> u32 {
-        if self.y2k() {
+        if self.y2k() || self.apple() {
             self.accent_text
         } else {
             classic
@@ -449,6 +465,7 @@ type BackendEvents = crate::backend::EventReceiver;
 
 mod actions;
 mod appearance;
+mod apple;
 mod artist_art;
 pub(crate) mod artist_header;
 mod assets;

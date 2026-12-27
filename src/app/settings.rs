@@ -218,6 +218,14 @@ impl Settings {
         this
     }
 
+    /// Turns to the Audio tab, where the equalizer is.
+    pub(super) fn show_audio_tab(&mut self, cx: &mut Context<Self>) {
+        self.tab = SettingsTab::Audio;
+        self.scroll
+            .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)));
+        cx.notify();
+    }
+
     /// Lists these outputs and scrolls to Playback on the Audio tab, for the
     /// screenshot tests.
     #[cfg(test)]

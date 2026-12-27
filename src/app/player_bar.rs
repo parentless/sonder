@@ -3,6 +3,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::ElementExt as _;
 use page::PageEvent;
 
+pub(super) mod apple_bar;
 mod pill;
 
 const TRACK_HEIGHT: Rems = Rems(0.3125);
@@ -52,6 +53,9 @@ pub(super) struct PlayerBar {
     pub(super) sidebar_width: Rc<Cell<Rems>>,
     /// The Y2K time dial counts up instead of down.
     dial_shows_played: bool,
+    /// Apple's output devices, while their menu is open.
+    device_menu: Option<apple_bar::DeviceMenu>,
+    devices_dismissed_at: Option<std::time::Instant>,
 }
 
 /// A skip button on the player bar.
@@ -125,10 +129,7 @@ impl PlayerBar {
         });
         let now_playing_events = cx.subscribe(&metadata, |this, _, _: &NowPlayingPressed, cx| {
             // The same cover opens and closes the Now playing page.
-            let open = !this.now_playing_view();
-            this.now_playing_view = open;
-            this.set_lyrics_open(open, cx);
-            cx.emit(ToggleLyrics);
+            this.toggle_now_playing(cx);
         });
         Self {
             player,
@@ -142,12 +143,21 @@ impl PlayerBar {
             skip_hover: None,
             sidebar_width: Rc::new(Cell::new(EXPANDED_SIDEBAR_WIDTH)),
             dial_shows_played: false,
+            device_menu: None,
+            devices_dismissed_at: None,
         }
     }
 
     #[cfg(test)]
     pub(super) fn metadata_render_count(&self, cx: &App) -> usize {
         self.metadata.read(cx).renders
+    }
+
+    fn toggle_now_playing(&mut self, cx: &mut Context<Self>) {
+        let open = !self.now_playing_view();
+        self.now_playing_view = open;
+        self.set_lyrics_open(open, cx);
+        cx.emit(ToggleLyrics);
     }
 
     pub(super) fn queue_open(&self) -> bool {
@@ -282,6 +292,30 @@ impl PlayerBar {
                     Skip::Next => player.next(cx),
                 });
             }));
+        self.skip_hover_card(
+            skip,
+            palette,
+            target,
+            size,
+            components::press_feedback(feedback, button).into_any_element(),
+            cx,
+        )
+    }
+
+    /// Stands `button` under the card naming the song it goes to.
+    fn skip_hover_card(
+        &self,
+        skip: Skip,
+        palette: CadencePalette,
+        target: &Option<Option<model::Track>>,
+        size: Rems,
+        button: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = match skip {
+            Skip::Previous => "previous",
+            Skip::Next => "next",
+        };
         div()
             .id(format!("{id}-hover"))
             .relative()
@@ -293,7 +327,7 @@ impl PlayerBar {
                     cx.notify();
                 }
             }))
-            .child(components::press_feedback(feedback, button))
+            .child(button)
             // With no song to name there is no card at all.
             .when_some(
                 target
@@ -351,6 +385,8 @@ impl PlayerBar {
             )
         } else if palette.new_look() {
             track.bg(new_look::track(palette))
+        } else if palette.apple() {
+            track.bg(rgb(apple::slider_track(palette)))
         } else {
             track.bg(rgb(palette.surface_raised))
         }
@@ -809,8 +845,11 @@ fn skip_card(
 
 impl Render for PlayerBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if appearance::Appearance::palette(cx).y2k() {
+        let palette = appearance::Appearance::palette(cx);
+        if palette.y2k() {
             self.pill(window, cx)
+        } else if palette.apple() {
+            self.apple_bar(window, cx)
         } else {
             self.bar(window, cx)
         }
@@ -886,7 +925,15 @@ impl PlayerMetadata {
                 .active(|style| style.bg(rgb(palette.control_hover)))
                 .focus_visible(|style| style.border_2().border_color(rgb(palette.focus_ring)))
                 .child(if liked {
-                    components::icon(CadenceIcon::HeartFilled, tokens::LIKE_ICON, palette.text)
+                    components::icon(
+                        CadenceIcon::HeartFilled,
+                        tokens::LIKE_ICON,
+                        if palette.apple() {
+                            palette.accent_text
+                        } else {
+                            palette.text
+                        },
+                    )
                 } else {
                     components::icon(CadenceIcon::Heart, tokens::LIKE_ICON, palette.text)
                 })
@@ -916,12 +963,20 @@ impl PlayerMetadata {
         track: Option<&model::Track>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let art = self
-            .cover
-            .map_or(tokens::PLAYER_ARTWORK, |size| tokens::ArtworkSize {
+        let art = self.cover.map_or(
+            if palette.apple() {
+                tokens::ArtworkSize {
+                    size: apple::rems(49.),
+                    radius: apple::rems(5.),
+                }
+            } else {
+                tokens::PLAYER_ARTWORK
+            },
+            |size| tokens::ArtworkSize {
                 size,
                 radius: size * 0.17,
-            });
+            },
+        );
         let Some(track) = track else {
             // Y2K's cover is large enough to read as a hole without a glyph.
             if palette.y2k() {
@@ -1204,7 +1259,7 @@ impl QueueDrawer {
         let player = self.player.read(cx);
         let playback_context = player.context().clone();
         self.tracks.update(cx, |list, cx| {
-            list.set_narrow_queue(self.beside, cx);
+            list.set_narrow_queue(self.beside || palette.apple(), cx);
             list.show("queue-track-list", playback_context, cx)
         });
 
@@ -1227,6 +1282,53 @@ impl QueueDrawer {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseQueue))),
                 )
         };
+
+        if palette.apple() {
+            // The workspace owns the panel; this fills it.
+            return div()
+                .id("queue-drawer")
+                .test_support()
+                .occlude()
+                .size_full()
+                .flex()
+                .flex_col()
+                .opacity(arrival)
+                .px(apple::rems(8.))
+                .child(
+                    div()
+                        .flex_none()
+                        .h(apple::rems(52.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .pl(apple::rems(9.))
+                        .pr(apple::rems(2.))
+                        .child(
+                            div()
+                                .text_size(apple::rems(15.))
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(rgb(palette.text_primary))
+                                .child("Queue"),
+                        )
+                        .child(
+                            components::icon_button(palette, "close-queue", CadenceIcon::Close)
+                                .test_support()
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseQueue))),
+                        ),
+                )
+                .child(
+                    div()
+                        .px(apple::rems(9.))
+                        .pt(apple::rems(10.))
+                        .pb(apple::rems(5.))
+                        .text_size(apple::rems(11.5))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(rgb(palette.text_muted))
+                        .child("Now playing"),
+                )
+                .child(self.tracks.clone())
+                .into_any_element();
+        }
 
         if self.beside {
             // New's own card: it fills its slot and only fades in.
@@ -1372,6 +1474,8 @@ impl PlayerBar {
         );
         let (track_height, thumb_size) = if palette.y2k() {
             (Rems(0.625), if seekable { Rems(1.375) } else { Rems(0.) })
+        } else if palette.apple() {
+            (apple::rems(4. + 2. * grow), THUMB_SIZE * grow)
         } else {
             (
                 TRACK_HEIGHT + (TRACK_HEIGHT_ACTIVE - TRACK_HEIGHT) * grow,

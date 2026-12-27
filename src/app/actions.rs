@@ -63,6 +63,18 @@ impl Workspace {
         if self.close_credits(cx) {
             return;
         }
+        if self
+            .player_bar
+            .update(cx, |bar, cx| bar.close_device_menu(cx))
+        {
+            return;
+        }
+        if self
+            .sidebar
+            .update(cx, |sidebar, cx| sidebar.escape_library_search(window, cx))
+        {
+            return;
+        }
         if self.soloist_setup.is_some() {
             self.cancel_soloist_setup(cx);
             return;
@@ -197,7 +209,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
-            session::SessionEvent::Restarted => self.restart_navigation(window, cx),
+            session::SessionEvent::Restarted => {
+                self.restart_navigation(window, cx);
+                self.forget_history(cx);
+            }
             session::SessionEvent::Ready => {
                 self.last_error = None;
                 cx.notify();
@@ -205,6 +220,7 @@ impl Workspace {
             session::SessionEvent::LoggedOut => {
                 self.restart_navigation(window, cx);
                 self.clear_account_data(window, cx);
+                self.forget_history(cx);
             }
             session::SessionEvent::Failed(error) => {
                 self.last_error = Some(error.clone());
@@ -215,6 +231,12 @@ impl Workspace {
                 cx.notify();
             }
         }
+    }
+
+    /// The history belongs to the account that was signed in.
+    fn forget_history(&mut self, cx: &mut Context<Self>) {
+        self.history.clear();
+        self.record_visit(cx);
     }
 
     /// Drops every page's contents and any request still in flight.
@@ -510,6 +532,7 @@ impl Workspace {
                     this.library.update(cx, |library, cx| {
                         library.playlist_removed(&playlist.source_id, cx)
                     });
+                    this.history.forget_playlist(&playlist.source_id);
                     // Showing the playlist that just went: back to the list.
                     let showing = this.router.route() == Route::Playlist
                         && this
@@ -557,6 +580,16 @@ impl Workspace {
             cx.notify();
         }
         true
+    }
+
+    /// Saves and switches the output, from Settings or Apple's player.
+    pub(super) fn set_output_device(&mut self, name: String, cx: &mut Context<Self>) {
+        let result = services::AppServices::set_output_device(name, cx);
+        let result = services::require_settings_storage(result);
+        if let Some(error) = services::preference_save_error("audio output", result) {
+            self.last_error = Some(error);
+        }
+        cx.notify();
     }
 
     pub(super) fn close_account_menu(&mut self, cx: &mut Context<Self>) {
@@ -644,7 +677,9 @@ impl Workspace {
             .as_ref()
             .map(|p| p.source_id.clone());
         let active_album = self.album.read(cx).source_id();
+        let active_artist = self.artist.read(cx).shown().and_then(|a| a.source_id);
         self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_active_artist(active_artist, cx);
             sidebar.show_route(route, pinned_origin, active_playlist, active_album, cx)
         });
         self.close_queue(cx);
@@ -652,6 +687,7 @@ impl Workspace {
         self.close_track_menus(cx);
         self.session
             .update(cx, |session, cx| session.cancel_app_change(cx));
+        self.record_visit(cx);
         cx.notify();
     }
 

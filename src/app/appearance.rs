@@ -100,6 +100,8 @@ pub(super) fn palette_for(style: ThemeStyle, dark_mode: bool) -> CadencePalette 
         (ThemeStyle::Y2k, false) => y2k::LIGHT,
         (ThemeStyle::New, true) => new_look::DARK,
         (ThemeStyle::New, false) => new_look::LIGHT,
+        (ThemeStyle::Apple, true) => apple::DARK,
+        (ThemeStyle::Apple, false) => apple::LIGHT,
     }
 }
 
@@ -108,10 +110,11 @@ pub(super) fn palette_for(style: ThemeStyle, dark_mode: bool) -> CadencePalette 
 fn apply_dark_mode(dark_mode: bool, cx: &mut App) {
     let style = Appearance::style(cx);
     let mut palette = palette_for(style, dark_mode);
-    // Y2K has its own selection colour; the chosen one waits for the others.
+    // Y2K and Apple have their own selection colour; the chosen one waits for
+    // the others.
     if style == ThemeStyle::Y2k {
         y2k::register_fonts(cx);
-    } else {
+    } else if style != ThemeStyle::Apple {
         palette.selection = services::AppServices::preferences(cx)
             .selection_color
             .fill(dark_mode);
@@ -165,6 +168,10 @@ fn apply_palette_to_theme_colors(palette: CadencePalette, colors: &mut ThemeColo
     colors.list_hover = rgb(palette.surface_hover).into();
     colors.list_active = rgb(palette.selection).into();
     colors.link = rgb(palette.link).into();
+    if palette.apple() {
+        colors.primary = rgb(palette.accent).into();
+        colors.primary_foreground = rgb(palette.accent_glyph).into();
+    }
     if palette.y2k() {
         colors.primary = rgb(palette.accent).into();
         colors.primary_foreground = rgb(palette.accent_glyph).into();

@@ -58,6 +58,16 @@ pub(super) enum CadenceIcon {
     Plus,
     /// New's sidebar button: a window with its side pane ruled off.
     Panel,
+    /// Apple's own, drawn as strokes: the library, its two layouts, the
+    /// player's buttons and the equalizer.
+    Library,
+    ListView,
+    GridView,
+    Shrink,
+    Expand,
+    Waveform,
+    Microphone,
+    OutputDevice,
     /// The window controls, drawn as Windows draws them: thin and square.
     WindowMinimize,
     WindowMaximize,
@@ -67,7 +77,7 @@ pub(super) enum CadenceIcon {
 
 impl CadenceIcon {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 55] = [
+    pub(super) const ALL: [Self; 63] = [
         Self::Home,
         Self::HomeFilled,
         Self::Heart,
@@ -116,6 +126,14 @@ impl CadenceIcon {
         Self::Link,
         Self::Plus,
         Self::Panel,
+        Self::Library,
+        Self::ListView,
+        Self::GridView,
+        Self::Shrink,
+        Self::Expand,
+        Self::Waveform,
+        Self::Microphone,
+        Self::OutputDevice,
         Self::WindowMinimize,
         Self::WindowMaximize,
         Self::WindowRestore,
@@ -175,6 +193,14 @@ impl CadenceIcon {
             Self::Link => "link",
             Self::Plus => "plus",
             Self::Panel => "panel",
+            Self::Library => "library",
+            Self::ListView => "list-view",
+            Self::GridView => "grid-view",
+            Self::Shrink => "shrink",
+            Self::Expand => "expand",
+            Self::Waveform => "waveform",
+            Self::Microphone => "microphone",
+            Self::OutputDevice => "output-device",
             Self::WindowMinimize => "window-minimize",
             Self::WindowMaximize => "window-maximize",
             Self::WindowRestore => "window-restore",

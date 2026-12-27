@@ -29,6 +29,8 @@ pub(super) struct Player {
     backend: BackendHandle,
     now_playing: Option<Arc<model::Track>>,
     context: Arc<[model::Track]>,
+    /// Counts the lists handed over to be played.
+    plays: u32,
     /// The song Previous goes back to, when the queue has one.
     previous: Option<Arc<model::Track>>,
     /// The song shuffle has picked for Next, when it has.
@@ -70,6 +72,7 @@ impl Player {
             backend,
             now_playing: None,
             context: Arc::default(),
+            plays: 0,
             previous: None,
             shuffle_next: None,
             playing: false,
@@ -130,6 +133,11 @@ impl Player {
 
     pub(super) fn shared_now_playing(&self) -> Option<Arc<model::Track>> {
         self.now_playing.clone()
+    }
+
+    /// Changes each time a list is started.
+    pub(super) fn plays(&self) -> u32 {
+        self.plays
     }
 
     pub(super) fn context(&self) -> &Arc<[model::Track]> {
@@ -373,6 +381,7 @@ impl Player {
         let tracks = tracks.into();
         let started = self.send(BackendCommand::PlayContext { tracks, index }, cx);
         if started {
+            self.plays = self.plays.wrapping_add(1);
             self.clock.reset(0, cx.background_executor().now());
             self.set_playback(false, cx);
             self.loading = true;

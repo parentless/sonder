@@ -136,6 +136,63 @@ impl std::fmt::Display for StatusFailure {
 
 impl std::error::Error for StatusFailure {}
 
+/// How many albums or artists one page of the library asks for.
+const LIBRARY_PAGE: u32 = 50;
+
+#[derive(serde::Deserialize)]
+struct LenientSavedAlbums {
+    items: Vec<LenientSavedAlbum>,
+    next: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct LenientSavedAlbum {
+    album: Option<LenientLibraryAlbum>,
+}
+
+#[derive(serde::Deserialize)]
+struct LenientLibraryAlbum {
+    id: Option<String>,
+    name: String,
+    #[serde(default)]
+    artists: Vec<LenientLibraryCredit>,
+    release_date: Option<String>,
+    #[serde(default)]
+    images: Vec<rspotify::model::Image>,
+    total_tracks: Option<u32>,
+}
+
+#[derive(serde::Deserialize)]
+struct LenientLibraryCredit {
+    id: Option<String>,
+    name: String,
+}
+
+#[derive(serde::Deserialize)]
+struct LenientFollowing {
+    artists: LenientArtistPage,
+}
+
+#[derive(serde::Deserialize)]
+struct LenientArtistPage {
+    items: Vec<LenientLibraryArtist>,
+    next: Option<String>,
+    cursors: Option<LenientCursors>,
+}
+
+#[derive(serde::Deserialize)]
+struct LenientCursors {
+    after: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct LenientLibraryArtist {
+    id: Option<String>,
+    name: String,
+    #[serde(default)]
+    images: Vec<rspotify::model::Image>,
+}
+
 /// The parts of an album the page reads. Everything else Spotify sends (or
 /// stops sending) is ignored.
 #[derive(serde::Deserialize)]
@@ -1575,6 +1632,114 @@ impl Spotify {
         self.gated(self.album_request(album_id)).await
     }
 
+    /// One page of the albums saved to the library, newest first.
+    pub async fn saved_albums(&self, offset: u32) -> Result<crate::model::SavedAlbumPage> {
+        if !self.has_scope("user-library-read").await? {
+            return Ok(crate::model::SavedAlbumPage {
+                permission_missing: true,
+                ..Default::default()
+            });
+        }
+        self.gated(async {
+            let page: LenientSavedAlbums = self
+                .lenient_get(
+                    &format!("me/albums?limit={LIBRARY_PAGE}&offset={offset}"),
+                    "could not load the saved albums",
+                )
+                .await?;
+            let read = page.items.len() as u32;
+            Ok(crate::model::SavedAlbumPage {
+                next_offset: page.next.filter(|_| read > 0).map(|_| offset + read),
+                albums: page
+                    .items
+                    .into_iter()
+                    .filter_map(|item| convert_saved_album(item.album?))
+                    .collect(),
+                permission_missing: false,
+            })
+        })
+        .await
+    }
+
+    /// One page of followed artists, starting after the artist `after`.
+    pub async fn followed_artist_page(
+        &self,
+        after: Option<String>,
+    ) -> Result<crate::model::FollowedArtistPage> {
+        if !self.has_scope("user-follow-read").await? {
+            return Ok(crate::model::FollowedArtistPage {
+                permission_missing: true,
+                ..Default::default()
+            });
+        }
+        let mut path = format!("me/following?type=artist&limit={LIBRARY_PAGE}");
+        if let Some(after) = &after {
+            // Checked, so it cannot add to the address.
+            path.push_str("&after=");
+            path.push_str(ArtistId::from_id(after.as_str())?.id());
+        }
+        self.gated(async {
+            let page: LenientFollowing = self
+                .lenient_get(&path, "could not load followed artists")
+                .await?;
+            let next_after = page
+                .artists
+                .next
+                .and_then(|_| page.artists.cursors.and_then(|cursors| cursors.after));
+            Ok(crate::model::FollowedArtistPage {
+                artists: page
+                    .artists
+                    .items
+                    .into_iter()
+                    .filter_map(convert_followed_artist)
+                    .collect(),
+                next_after,
+                permission_missing: false,
+            })
+        })
+        .await
+    }
+
+    /// A Web API read into a shape that asks only for what Sonder uses, so a
+    /// field Spotify drops does not fail the page. Call inside `gated`.
+    async fn lenient_get<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        operation: &'static str,
+    ) -> Result<T> {
+        let token = self
+            .client
+            .token
+            .lock()
+            .await
+            .map_err(|_| anyhow!("could not lock Spotify token state"))?
+            .as_ref()
+            .map(|token| token.access_token.clone())
+            .ok_or(NotAuthorized)?;
+        let response = reqwest::Client::new()
+            .get(format!("{}{path}", self.client.config.api_base_url))
+            .bearer_auth(token)
+            .send()
+            .await
+            .context(operation)?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|seconds| seconds.parse().ok())
+                .map(Duration::from_secs);
+            return Err(StatusFailure {
+                status,
+                retry_after,
+            }
+            .into());
+        }
+        let body = response.bytes().await?;
+        serde_json::from_slice(&body).context(operation)
+    }
+
     /// The album as Spotify sends it today. rspotify's `FullAlbum` insists on
     /// fields Spotify has dropped (`genres`, `copyrights`, `external_ids`), so
     /// one missing key failed the whole page; this reads only what the page uses.
@@ -1967,6 +2132,41 @@ fn convert_artist(artist: FullArtist) -> Artist {
         #[allow(deprecated)]
         genres: artist.genres,
     }
+}
+
+fn convert_saved_album(album: LenientLibraryAlbum) -> Option<Album> {
+    let id = album.id.filter(|id| !id.is_empty())?;
+    Some(Album {
+        provider: Provider::Spotify,
+        spotify_uri: Some(format!("spotify:album:{id}")),
+        source_id: id,
+        name: album.name.into(),
+        artists: album
+            .artists
+            .into_iter()
+            .map(|artist| ArtistRef {
+                name: artist.name.into(),
+                spotify_uri: artist.id.as_ref().map(|id| format!("spotify:artist:{id}")),
+                source_id: artist.id,
+            })
+            .collect(),
+        release_date: album.release_date,
+        artwork_url: artwork_url(&album.images),
+        track_count: album.total_tracks,
+    })
+}
+
+fn convert_followed_artist(artist: LenientLibraryArtist) -> Option<Artist> {
+    let id = artist.id.filter(|id| !id.is_empty())?;
+    Some(Artist {
+        provider: Provider::Spotify,
+        spotify_uri: Some(format!("spotify:artist:{id}")),
+        source_id: id,
+        name: artist.name.into(),
+        artwork_url: artwork_url(&artist.images),
+        picture_url: None,
+        genres: Vec::new(),
+    })
 }
 
 fn convert_simplified_album(album: SimplifiedAlbum) -> Option<Album> {

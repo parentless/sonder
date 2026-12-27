@@ -29,6 +29,8 @@ pub enum ThemeStyle {
     Y2k,
     /// A dark frame round a rounded page card, with soft gradient buttons.
     New,
+    /// A bright window with the library down its side.
+    Apple,
 }
 
 /// Spotify's three streaming bitrates. Very high is the default.
@@ -507,6 +509,7 @@ impl Store {
         let theme_style = match self.preference("theme_style")?.as_deref() {
             Some("y2k") => ThemeStyle::Y2k,
             Some("new") => ThemeStyle::New,
+            Some("apple") => ThemeStyle::Apple,
             _ => ThemeStyle::Classic,
         };
         let autoplay = self.preference("autoplay")?.as_deref() != Some("false");
@@ -746,6 +749,16 @@ impl Store {
         self.set_preference("striped_lists", if on { "true" } else { "false" })
     }
 
+    /// How the Apple theme's library was left: its chip, sort, "By You" and
+    /// grid or list. Empty until the listener changes one.
+    pub fn apple_library(&self) -> Result<String> {
+        Ok(self.preference("apple_library")?.unwrap_or_default())
+    }
+
+    pub fn set_apple_library(&mut self, saved: &str) -> Result<()> {
+        self.set_preference("apple_library", saved)
+    }
+
     /// Name of the chosen audio output; empty follows the system default.
     pub fn output_device(&self) -> Result<String> {
         Ok(self.preference("output_device")?.unwrap_or_default())
@@ -814,6 +827,7 @@ impl Store {
             ThemeStyle::Classic => "classic",
             ThemeStyle::Y2k => "y2k",
             ThemeStyle::New => "new",
+            ThemeStyle::Apple => "apple",
         };
         self.set_preference("theme_style", value)
     }
@@ -1804,6 +1818,7 @@ mod tests {
         for style in [
             super::ThemeStyle::Y2k,
             super::ThemeStyle::New,
+            super::ThemeStyle::Apple,
             super::ThemeStyle::Classic,
         ] {
             Store::open(&path).unwrap().set_theme_style(style).unwrap();

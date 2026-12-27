@@ -42,9 +42,10 @@ fn forced() -> bool {
 }
 
 /// Whether the main window has Sonder's own controls in place of the system's
-/// title bar: New on Windows.
+/// title bar: New and Apple on Windows.
 pub(super) fn own_window_controls(style: ThemeStyle) -> bool {
-    style == ThemeStyle::New && (cfg!(target_os = "windows") || forced())
+    matches!(style, ThemeStyle::New | ThemeStyle::Apple)
+        && (cfg!(target_os = "windows") || forced())
 }
 
 /// The room the toolbar keeps free for the controls and the gap before them.
@@ -55,7 +56,7 @@ pub(super) fn reserved_width() -> Rems {
 /// The empty parts of the top row, which move the window. Painted before the
 /// sidebar and the toolbar, so everything over it that takes a click must
 /// occlude.
-pub(super) fn drag_area() -> impl IntoElement {
+pub(super) fn drag_area(height: Rems) -> impl IntoElement {
     div()
         .id("window-drag")
         .test_support()
@@ -63,7 +64,7 @@ pub(super) fn drag_area() -> impl IntoElement {
         .top_0()
         .left_0()
         .right_0()
-        .h(tokens::TOOLBAR_HEIGHT)
+        .h(height)
         .window_control_area(WindowControlArea::Drag)
 }
 
@@ -118,7 +119,7 @@ enum Control {
 
 /// The three controls in the window's top right corner. Each cell reaches the
 /// top edge, and Close the right edge, so the corner closes the window.
-pub(super) fn controls(palette: CadencePalette, window: &Window) -> impl IntoElement {
+pub(super) fn controls(palette: CadencePalette, inset: Rems, window: &Window) -> impl IntoElement {
     let maximized = window.is_maximized();
     let active = window.is_window_active();
     let cell = |control: Control| {
@@ -149,6 +150,8 @@ pub(super) fn controls(palette: CadencePalette, window: &Window) -> impl IntoEle
         let close = matches!(control, Control::Close);
         let fill = if close {
             rgb(CLOSE_HOVER)
+        } else if palette.apple() {
+            apple::veil(palette)
         } else {
             new_look::veil(palette)
         };
@@ -160,8 +163,14 @@ pub(super) fn controls(palette: CadencePalette, window: &Window) -> impl IntoEle
             .group(id)
             .occlude()
             .window_control_area(area)
-            .w(CONTROL_WIDTH)
-            .h(tokens::TOOLBAR_HEIGHT)
+            .map(|cell| {
+                // Apple's row is taller and its buttons closer together.
+                if palette.apple() {
+                    cell.w(Rems(2.5)).h(apple::TOP_ROW_HEIGHT)
+                } else {
+                    cell.w(CONTROL_WIDTH).h(tokens::TOOLBAR_HEIGHT)
+                }
+            })
             .flex()
             .items_center()
             .justify_center()
@@ -200,7 +209,7 @@ pub(super) fn controls(palette: CadencePalette, window: &Window) -> impl IntoEle
     div()
         .absolute()
         .top_0()
-        .right_0()
+        .right(inset)
         .flex()
         .child(cell(Control::Minimize))
         .child(cell(Control::Maximize))

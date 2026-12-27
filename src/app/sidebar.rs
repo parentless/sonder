@@ -2,6 +2,8 @@ use super::*;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::ElementExt as _;
 
+pub(super) mod apple_look;
+
 /// Navigation the sidebar asks the workspace to perform.
 pub(super) enum SidebarEvent {
     Navigate(Route),
@@ -12,6 +14,11 @@ pub(super) enum SidebarEvent {
     },
     OpenAlbum {
         album: model::AlbumRef,
+        origin: Route,
+    },
+    /// Apple's library lists followed artists.
+    OpenArtist {
+        artist: model::ArtistRef,
         origin: Route,
     },
     /// The dashed button shown while there are no playlists, and New's + beside
@@ -305,6 +312,13 @@ pub(super) struct Sidebar {
     playlist_scroll: gpui_kit::UniformListScrollHandle,
     active_playlist: Option<String>,
     active_album: Option<String>,
+    active_artist: Option<String>,
+    player: Entity<player::Player>,
+    /// Apple's library: its choices, field and list.
+    apple: apple_look::State,
+    /// The window is Apple's, whose sidebar has widths of its own.
+    apple_widths: bool,
+    playing_from: Option<apple_look::PlayingFrom>,
     /// The pinned albums last drawn. Kept while the section leaves, after the
     /// last one is unpinned, so it has something to fade.
     albums_shown: Arc<[model::Album]>,
@@ -375,6 +389,11 @@ impl Sidebar {
             playlist_scroll: gpui_kit::UniformListScrollHandle::new(),
             active_playlist: None,
             active_album: None,
+            active_artist: None,
+            player: services::AppServices::player(cx),
+            apple: apple_look::State::new(&services::AppServices::apple_library(cx)),
+            apple_widths: false,
+            playing_from: None,
             albums_shown: Arc::from([]),
             albums_motion: AlbumsMotion::default(),
             playlist_menu: None,
@@ -832,10 +851,32 @@ impl Sidebar {
 
     /// The width the sidebar is at, or is gliding to.
     pub(super) fn target_width(&self) -> Rems {
-        if self.collapsed {
-            COLLAPSED_SIDEBAR_WIDTH
-        } else {
-            expanded_sidebar_width(self.compact_layout)
+        match (self.collapsed, self.apple_widths) {
+            (true, false) => COLLAPSED_SIDEBAR_WIDTH,
+            (true, true) => apple::RAIL_WIDTH,
+            (false, _) => self.expanded_width(),
+        }
+    }
+
+    fn expanded_width(&self) -> Rems {
+        match (self.apple_widths, self.compact_layout) {
+            (false, compact) => expanded_sidebar_width(compact),
+            (true, false) => apple::SIDEBAR_WIDTH,
+            (true, true) => apple::COMPACT_SIDEBAR_WIDTH,
+        }
+    }
+
+    pub(super) fn set_look(&mut self, apple: bool, cx: &mut Context<Self>) {
+        if self.apple_widths != apple {
+            self.apple_widths = apple;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_active_artist(&mut self, artist: Option<String>, cx: &mut Context<Self>) {
+        if self.active_artist != artist {
+            self.active_artist = artist;
+            cx.notify();
         }
     }
 
@@ -1307,6 +1348,58 @@ impl Sidebar {
                     .bg(y2k::hairline(palette)),
             )
         }
+    }
+
+    /// The right-click menu over a playlist, when one is open.
+    fn playlist_menu_layer(
+        &self,
+        palette: CadencePalette,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::Deferred> {
+        let me = services::AppServices::session(cx)
+            .read(cx)
+            .profile()
+            .map(|profile| profile.display_name.clone());
+        self.playlist_menu.clone().map(|(playlist, position)| {
+            let own = me
+                .as_ref()
+                .is_none_or(|me| playlist.owner == *me || playlist.owner == "You");
+            deferred(
+                anchored()
+                    .position(position)
+                    .anchor(Anchor::TopLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        components::solid_menu_surface(palette)
+                            .id("sidebar-playlist-menu")
+                            .test_support()
+                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                this.playlist_menu = None;
+                                cx.notify();
+                            }))
+                            .child(
+                                components::danger_menu_item(
+                                    palette,
+                                    "sidebar-playlist-delete",
+                                    CadenceIcon::Trash,
+                                    if own {
+                                        "Delete playlist"
+                                    } else {
+                                        "Remove from library"
+                                    },
+                                )
+                                .test_support()
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.playlist_menu = None;
+                                        cx.emit(SidebarEvent::DeletePlaylist(playlist.clone()));
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    ),
+            )
+        })
     }
 
     fn panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1895,50 +1988,7 @@ impl Sidebar {
                 .into_any_element()
         };
 
-        let me = services::AppServices::session(cx)
-            .read(cx)
-            .profile()
-            .map(|profile| profile.display_name.clone());
-        let playlist_menu = self.playlist_menu.clone().map(|(playlist, position)| {
-            let own = me
-                .as_ref()
-                .is_none_or(|me| playlist.owner == *me || playlist.owner == "You");
-            deferred(
-                anchored()
-                    .position(position)
-                    .anchor(Anchor::TopLeft)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(
-                        components::solid_menu_surface(palette)
-                            .id("sidebar-playlist-menu")
-                            .test_support()
-                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.playlist_menu = None;
-                                cx.notify();
-                            }))
-                            .child(
-                                components::danger_menu_item(
-                                    palette,
-                                    "sidebar-playlist-delete",
-                                    CadenceIcon::Trash,
-                                    if own {
-                                        "Delete playlist"
-                                    } else {
-                                        "Remove from library"
-                                    },
-                                )
-                                .test_support()
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.playlist_menu = None;
-                                        cx.emit(SidebarEvent::DeletePlaylist(playlist.clone()));
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    ),
-            )
-        });
+        let playlist_menu = self.playlist_menu_layer(palette, cx);
 
         div()
             .w(shown_width)
@@ -2033,7 +2083,11 @@ impl Sidebar {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.panel(window, cx)
+        if appearance::Appearance::palette(cx).apple() {
+            self.apple_panel(window, cx)
+        } else {
+            self.panel(window, cx).into_any_element()
+        }
     }
 }
 

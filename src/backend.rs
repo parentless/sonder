@@ -401,6 +401,17 @@ pub enum BackendCommand {
     LoadNewReleases {
         respond: Reply<Vec<Album>>,
     },
+    /// A page of the saved albums, for Apple's library. Only sent once the
+    /// listener opens that list.
+    LoadSavedAlbums {
+        offset: u32,
+        respond: Reply<crate::model::SavedAlbumPage>,
+    },
+    /// A page of the followed artists, likewise.
+    LoadFollowedArtists {
+        after: Option<String>,
+        respond: Reply<crate::model::FollowedArtistPage>,
+    },
     LoadUpcoming {
         respond: Reply<Vec<crate::model::UpcomingRelease>>,
     },
@@ -1610,6 +1621,16 @@ impl Worker {
                     self.store.clone(),
                     respond,
                 );
+                Ok(())
+            }
+            BackendCommand::LoadSavedAlbums { offset, respond } => {
+                self.catalog
+                    .saved_albums(self.spotify.clone(), offset, respond);
+                Ok(())
+            }
+            BackendCommand::LoadFollowedArtists { after, respond } => {
+                self.catalog
+                    .followed_artists(self.spotify.clone(), after, respond);
                 Ok(())
             }
             BackendCommand::LoadUpcoming { respond } => {
@@ -3569,6 +3590,8 @@ struct CatalogFetches {
     profile_saved: Option<tokio::task::JoinHandle<()>>,
     new_releases: Option<tokio::task::JoinHandle<()>>,
     upcoming: Option<tokio::task::JoinHandle<()>>,
+    saved_albums: Option<tokio::task::JoinHandle<()>>,
+    followed_artists: Option<tokio::task::JoinHandle<()>>,
     discover: Option<tokio::task::JoinHandle<()>>,
     made_for_you: Option<tokio::task::JoinHandle<()>>,
     made_for_you_saved: Option<tokio::task::JoinHandle<()>>,
@@ -3734,6 +3757,34 @@ impl CatalogFetches {
                     Err(error) => releases_after_failure(error, saved),
                 }
             },
+        );
+    }
+
+    fn saved_albums(
+        &mut self,
+        spotify: Spotify,
+        offset: u32,
+        respond: Reply<crate::model::SavedAlbumPage>,
+    ) {
+        Self::start(
+            &mut self.saved_albums,
+            respond,
+            "Spotify saved albums",
+            async move { spotify.saved_albums(offset).await },
+        );
+    }
+
+    fn followed_artists(
+        &mut self,
+        spotify: Spotify,
+        after: Option<String>,
+        respond: Reply<crate::model::FollowedArtistPage>,
+    ) {
+        Self::start(
+            &mut self.followed_artists,
+            respond,
+            "Spotify followed artists",
+            async move { spotify.followed_artist_page(after).await },
         );
     }
 
@@ -4135,6 +4186,8 @@ impl CatalogFetches {
         abort_task(&mut self.profile_saved);
         abort_task(&mut self.new_releases);
         abort_task(&mut self.upcoming);
+        abort_task(&mut self.saved_albums);
+        abort_task(&mut self.followed_artists);
         abort_task(&mut self.made_for_you);
         abort_task(&mut self.made_for_you_saved);
         abort_task(&mut self.discover);

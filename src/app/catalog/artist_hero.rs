@@ -120,6 +120,12 @@ fn fit_name(name: &str, width_at: impl Fn(&str, f32) -> f32, widest: f32) -> (f3
 }
 
 impl ArtistPage {
+    /// Whether the picture is in and drawn, so what lies over it is over a
+    /// photo and not the page.
+    pub(in crate::app) fn has_picture(&self) -> bool {
+        self.hero.ready_at.is_some()
+    }
+
     fn picture_url(&self) -> Option<String> {
         let artist = self.artist.as_ref()?;
         artist

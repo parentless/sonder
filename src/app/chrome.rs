@@ -1,6 +1,8 @@
 use super::*;
 use gpui_kit::TestSupportExt as _;
 
+pub(super) mod apple_row;
+
 /// What the toolbar asks the workspace to do.
 pub(super) enum ToolbarEvent {
     QueryChanged(String),
@@ -9,6 +11,11 @@ pub(super) enum ToolbarEvent {
     OpenAlbum(model::AlbumRef),
     Navigate(Route),
     OpenSettings,
+    /// Apple's own arrows, which walk the history.
+    Back,
+    Forward,
+    /// The equalizer, on Settings' Audio tab.
+    OpenEqualizer,
     Connect,
     Logout,
     /// The account menu opened, so anything else overlaying the page should go.
@@ -189,6 +196,8 @@ pub(super) struct Toolbar {
     menu_motion: gpui_motion_kit::ValueState,
     session: Entity<session::Session>,
     player: Entity<player::Player>,
+    /// What Apple's row was last told about the window.
+    apple: apple_row::AppleRow,
     route: Route,
     /// Where the back button goes, when the current route has one.
     back_target: Option<Route>,
@@ -257,6 +266,7 @@ impl Toolbar {
             menu_motion: gpui_motion_kit::ValueState::new(0.),
             session: services::AppServices::session(cx),
             player: services::AppServices::player(cx),
+            apple: apple_row::AppleRow::default(),
             route: Route::LikedSongs,
             back_target: None,
             error: None,
@@ -339,6 +349,21 @@ impl Toolbar {
     pub(super) fn clear_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_input
             .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// The avatar's click.
+    fn toggle_menu(&mut self, cx: &mut Context<Self>) {
+        // A press on the avatar while the menu is open already closed it as an
+        // outside press.
+        let just_dismissed = self
+            .menu_dismissed_at
+            .take()
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(300));
+        self.menu_open = !self.menu_open && !just_dismissed;
+        if self.menu_open {
+            cx.emit(ToolbarEvent::MenuOpened);
+        }
+        cx.notify();
     }
 
     pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -690,6 +715,8 @@ impl Toolbar {
         let library = self.library.read(cx);
         let images = services::AppServices::image_cache(cx);
         let motion = !cx.reduce_motion();
+        // Under the field, which is shorter in Apple.
+        let below = if palette.apple() { 36. } else { 48. };
         let query = self.suggestion_query.clone();
         let wants_live = query.chars().count() >= LIVE_SEARCH_MIN_CHARS;
         let waiting = wants_live && self.live.is_empty() && self.live_task.is_some();
@@ -712,6 +739,7 @@ impl Toolbar {
             .test_support()
             .absolute()
             .top_12()
+            .when(palette.apple(), |menu| menu.top(px(below)))
             .left_0()
             .w(width)
             .rounded(px(14.));
@@ -884,7 +912,7 @@ impl Toolbar {
             menu.with_animation(
                 "search-suggestions-open",
                 Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |menu, delta| menu.opacity(delta).top(px(48. + 4. * (1. - delta))),
+                move |menu, delta| menu.opacity(delta).top(px(below + 4. * (1. - delta))),
             )
             .into_any_element()
         } else {
@@ -904,7 +932,8 @@ impl Toolbar {
         } else {
             tokens::SEARCH_FIELD_WIDTH
         };
-        let tight = is_tight_top_row(palette, window);
+        let tight = is_tight_top_row(palette, window) || palette.apple();
+        // Apple's pill is bare.
         let hint = !tight
             && !(title_bar::own_window_controls(palette.style)
                 && self.route == Route::Artist
@@ -917,7 +946,17 @@ impl Toolbar {
             }
             _ => width,
         };
-        components::glass_search_frame(palette, &self.search_input, window, cx)
+        let frame = if palette.apple() {
+            let focused = self
+                .search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+            apple_row::search_frame(palette, focused)
+        } else {
+            components::glass_search_frame(palette, &self.search_input, window, cx)
+        };
+        frame
             .id("search-field")
             .test_support()
             .relative()
@@ -963,11 +1002,26 @@ impl Toolbar {
             .justify_start()
             .gap_2p5()
             .text_sm()
+            .when(palette.apple(), |field| {
+                field
+                    .w_full()
+                    .h(apple::rems(30.))
+                    .gap(apple::rems(8.))
+                    .text_size(apple::rems(12.5))
+            })
             .text_color(rgb(palette.text))
             .child(components::icon(
                 CadenceIcon::Search,
-                tokens::FIELD_ICON,
-                palette.text_primary,
+                if palette.apple() {
+                    apple::rems(14.)
+                } else {
+                    tokens::FIELD_ICON
+                },
+                if palette.apple() {
+                    palette.text_muted
+                } else {
+                    palette.text_primary
+                },
             ))
             .child(
                 Input::new(&self.search_input)
@@ -1061,7 +1115,8 @@ impl Toolbar {
         cx: &mut Context<Self>,
     ) {
         cx.observe(&header, |this: &mut Toolbar, header, cx| {
-            if !appearance::Appearance::palette(cx).new_look() {
+            let palette = appearance::Appearance::palette(cx);
+            if !palette.new_look() && !palette.apple() {
                 return;
             }
             // Scrolling notifies the header every frame; only a change in the
@@ -1122,15 +1177,19 @@ impl Toolbar {
         .test_support()
         .when(self.whats_new_unseen, |item| {
             item.child(
-                new_look::primary(div(), palette)
-                    .ml_auto()
-                    .px_2()
-                    .py_0p5()
-                    .rounded_full()
-                    .text_color(rgb(palette.on_accent))
-                    .text_size(tokens::CAPTION_TEXT)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child("New"),
+                if palette.apple() {
+                    div().bg(rgb(palette.accent_text))
+                } else {
+                    new_look::primary(div(), palette)
+                }
+                .ml_auto()
+                .px_2()
+                .py_0p5()
+                .rounded_full()
+                .text_color(rgb(palette.on_accent))
+                .text_size(tokens::CAPTION_TEXT)
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child("New"),
             )
         })
         .on_click(cx.listener(|this, _, _, cx| {
@@ -1165,7 +1224,9 @@ impl Toolbar {
             .absolute()
             // Fades in and settles down from 4px above, so it reads as coming
             // from the avatar. Fully open it sits where it always did.
-            .top(Rems(3. - 0.25 * (1. - progress)))
+            .top(Rems(
+                if palette.apple() { 2.25 } else { 3. } - 0.25 * (1. - progress),
+            ))
             .right_0()
             .opacity(progress)
             .child(
@@ -1223,21 +1284,25 @@ impl Toolbar {
                             cx.notify();
                         })),
                     )
-                    .child(
-                        components::menu_item(
-                            palette,
-                            "account-settings",
-                            CadenceIcon::Settings,
-                            "Settings",
-                            false,
+                    // Apple's Settings has its own button in the row.
+                    .when(!palette.apple(), |group| {
+                        group.child(
+                            components::menu_item(
+                                palette,
+                                "account-settings",
+                                CadenceIcon::Settings,
+                                "Settings",
+                                false,
+                            )
+                            .test_support()
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(ToolbarEvent::OpenSettings);
+                            })),
                         )
-                        .test_support()
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ToolbarEvent::OpenSettings);
-                        })),
-                    )
-                    // New keeps the release notes here, not in the sidebar.
-                    .when(palette.new_look(), |group| {
+                    })
+                    // New and Apple keep the release notes here, not in the
+                    // sidebar.
+                    .when(palette.new_look() || palette.apple(), |group| {
                         group.child(self.whats_new_item(palette, cx))
                     }),
             )
@@ -1247,7 +1312,11 @@ impl Toolbar {
                         palette,
                         "account-logout",
                         CadenceIcon::SignOut,
-                        "Logout",
+                        if palette.apple() {
+                            "Sign out"
+                        } else {
+                            "Logout"
+                        },
                         true,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1274,6 +1343,9 @@ impl Render for Toolbar {
             )
             .value() as f32;
         let menu_progress = menu_progress.clamp(0., 1.);
+        if palette.apple() {
+            return self.apple_row(palette, menu_progress, window, cx);
+        }
         let profile_name = self.profile_name(cx);
         let profile = self.session.read(cx).profile().cloned();
         let profile_artwork = profile
@@ -1290,7 +1362,7 @@ impl Render for Toolbar {
         let own_controls = title_bar::own_window_controls(palette.style);
         let tight = is_tight_top_row(palette, window);
 
-        div()
+        let bar = div()
             .h(tokens::TOOLBAR_HEIGHT)
             .w_full()
             .flex()
@@ -1523,24 +1595,13 @@ impl Render for Toolbar {
                                         ]),
                                 )
                             })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                // A press on the avatar while the menu is open
-                                // already closed it as an outside press.
-                                let just_dismissed = this
-                                    .menu_dismissed_at
-                                    .take()
-                                    .is_some_and(|at| at.elapsed() < Duration::from_millis(300));
-                                this.menu_open = !this.menu_open && !just_dismissed;
-                                if this.menu_open {
-                                    cx.emit(ToolbarEvent::MenuOpened);
-                                }
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(cx))),
                     )
                     .when(self.menu_open || menu_progress > 0.001, |anchor| {
                         anchor.child(deferred(self.account_menu(palette, menu_progress, cx)))
                     }),
-            )
+            );
+        bar.into_any_element()
     }
 }
 

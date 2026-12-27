@@ -2,6 +2,8 @@ use super::*;
 use gpui_kit::base::ElementExt as _;
 
 use chrome::ToolbarEvent;
+
+mod apple_shell;
 use router::Router;
 
 /// The window's root: it owns where the listener is, composes the views around
@@ -32,6 +34,12 @@ pub(super) struct Workspace {
     pub(super) sidebar: Entity<sidebar::Sidebar>,
     pub(super) sheet: y2k::SheetState,
     pub(super) toolbar: Entity<chrome::Toolbar>,
+    /// Where the listener has been, for Apple's arrows.
+    pub(super) history: apple::history::History,
+    /// Set while an arrow is taking the listener somewhere.
+    walking_history: bool,
+    /// Apple's header colour, gliding between covers.
+    tint: apple::TintFade,
     pub(super) player_bar: Entity<player_bar::PlayerBar>,
     pub(super) queue_drawer: Entity<player_bar::QueueDrawer>,
     pub(super) lyrics: Entity<lyrics_view::LyricsPane>,
@@ -252,12 +260,7 @@ impl Workspace {
                     this.choose_player(*player, cx);
                 }
                 settings::SettingsEvent::SetOutputDevice(name) => {
-                    let result = services::AppServices::set_output_device(name.clone(), cx);
-                    let result = services::require_settings_storage(result);
-                    if let Some(error) = services::preference_save_error("audio output", result) {
-                        this.last_error = Some(error);
-                    }
-                    cx.notify();
+                    this.set_output_device(name.clone(), cx)
                 }
                 settings::SettingsEvent::SetStreamingQuality(quality) => {
                     let result = services::AppServices::set_streaming_quality(*quality, cx);
@@ -342,6 +345,9 @@ impl Workspace {
                     sidebar::SidebarEvent::OpenAlbum { album, origin } => {
                         this.open_album(album.clone(), *origin, cx)
                     }
+                    sidebar::SidebarEvent::OpenArtist { artist, origin } => {
+                        this.open_artist(artist.clone(), *origin, cx)
+                    }
                     sidebar::SidebarEvent::CreatePlaylist => this.open_create_playlist(cx),
                     sidebar::SidebarEvent::DeletePlaylist(playlist) => {
                         this.open_delete_playlist(playlist.clone(), cx)
@@ -377,6 +383,19 @@ impl Workspace {
                 }
                 ToolbarEvent::Navigate(route) => this.navigate(*route, cx),
                 ToolbarEvent::OpenSettings => this.open_settings(cx),
+                ToolbarEvent::Back => {
+                    let visit = this.history.back();
+                    this.walk_to(visit, cx);
+                }
+                ToolbarEvent::Forward => {
+                    let visit = this.history.forward();
+                    this.walk_to(visit, cx);
+                }
+                ToolbarEvent::OpenEqualizer => {
+                    this.settings
+                        .update(cx, |settings, cx| settings.show_audio_tab(cx));
+                    this.open_settings(cx);
+                }
                 ToolbarEvent::Connect => {
                     this.session
                         .update(cx, |session, cx| session.set_connecting(cx));
@@ -393,10 +412,25 @@ impl Workspace {
                 }
             },
         ));
+        // Apple's library marks what the playing songs were started from.
+        let mut plays = player.read(cx).plays();
+        subscriptions.push(cx.observe(&player, move |this, player, cx| {
+            let now = player.read(cx).plays();
+            if now != plays {
+                plays = now;
+                this.note_playing_from(cx);
+            }
+        }));
         let player_bar = cx.new(player_bar::PlayerBar::new);
         let sidebar_width = sidebar.read(cx).shown_width();
         player_bar.update(cx, |bar, _| bar.sidebar_width = sidebar_width);
         subscriptions.push(cx.subscribe(&player_bar, Workspace::handle_page_event));
+        subscriptions.push(cx.subscribe(
+            &player_bar,
+            |this, _, event: &player_bar::apple_bar::ChooseOutput, cx| {
+                this.set_output_device(event.0.clone(), cx)
+            },
+        ));
         subscriptions.push(cx.subscribe(
             &player_bar,
             |this, bar, _: &player_bar::ToggleQueue, cx| {
@@ -490,6 +524,9 @@ impl Workspace {
             sidebar,
             sheet: y2k::SheetState::default(),
             toolbar,
+            history: Default::default(),
+            walking_history: false,
+            tint: Default::default(),
             player_bar,
             queue_drawer,
             lyrics,
@@ -763,8 +800,10 @@ impl Render for Workspace {
 
         let scrim = self.signed_out_scrim(palette, cx);
         let playback_help = self.playback_help(palette, window, cx);
+        let apple = palette.apple();
         self.sidebar.update(cx, |sidebar, cx| {
-            sidebar.set_compact_layout(compact_layout, cx)
+            sidebar.set_compact_layout(compact_layout, cx);
+            sidebar.set_look(apple, cx);
         });
         let route = self.router.route();
         let back_target = self.router.back_target();
@@ -806,10 +845,13 @@ impl Render for Workspace {
                 )
             })
             .flatten();
-        new_look::set_queue_room(queue_room, cx);
         let queue_beside = queue_room.is_some();
-        self.queue_drawer
-            .update(cx, |drawer, _| drawer.beside = queue_beside);
+        // Apple works out its own room.
+        if !palette.apple() {
+            new_look::set_queue_room(queue_room, cx);
+            self.queue_drawer
+                .update(cx, |drawer, _| drawer.beside = queue_beside);
+        }
         let queue_shown =
             self.player_bar.read(cx).queue_open() || self.queue_drawer.read(cx).leaving(cx);
         if self.wheel_route != Some(route) {
@@ -856,8 +898,21 @@ impl Render for Workspace {
             .text_color(rgb(palette.text))
             .child(smooth_scroll::input(self.wheel_scroll.clone()))
             // Painted first, so whatever takes a click above it can block it.
-            .when(own_controls, |root| root.child(title_bar::drag_area()))
+            .when(own_controls, |root| {
+                root.child(title_bar::drag_area(if palette.apple() {
+                    apple::TOP_ROW_HEIGHT
+                } else {
+                    tokens::TOOLBAR_HEIGHT
+                }))
+            })
             .map(|root| {
+                if palette.apple() {
+                    let layers = apple_shell::Layers {
+                        lyrics_view,
+                        queue_shown,
+                    };
+                    return self.apple_window(root, palette, layers, window, cx);
+                }
                 // The page and everything that slides over it.
                 let page = div()
                     .relative()
@@ -1012,7 +1067,15 @@ impl Render for Workspace {
                 } else {
                     palette
                 };
-                root.child(deferred(title_bar::controls(palette, window)).with_priority(10))
+                // Apple's panel beside the page keeps its own top corner.
+                let panel = self.queue_drawer.read(cx).beside
+                    && (queue_shown || lyrics_view == Some(LyricsView::Panel));
+                let inset = if palette.apple() && panel {
+                    apple::PANEL_WIDTH
+                } else {
+                    Rems(0.)
+                };
+                root.child(deferred(title_bar::controls(palette, inset, window)).with_priority(10))
             })
             .into_any_element()
     }

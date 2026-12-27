@@ -202,6 +202,26 @@ pub struct PlaylistTrackPage {
     pub total: u32,
 }
 
+/// One page of the albums in the listener's library.
+#[derive(Clone, Debug, Default)]
+pub struct SavedAlbumPage {
+    pub albums: Vec<Album>,
+    /// Where the next page starts, when there is one.
+    pub next_offset: Option<u32>,
+    /// The saved sign-in predates the permission to read the saved albums.
+    pub permission_missing: bool,
+}
+
+/// One page of the artists the listener follows.
+#[derive(Clone, Debug, Default)]
+pub struct FollowedArtistPage {
+    pub artists: Vec<Artist>,
+    /// The artist the next page starts after, when there is one.
+    pub next_after: Option<String>,
+    /// The saved sign-in predates the permission to read who is followed.
+    pub permission_missing: bool,
+}
+
 /// One artist-discography page. Offsets count raw Spotify entries, including
 /// entries without a usable album ID that are omitted from `albums`.
 #[derive(Clone, Debug, Default)]

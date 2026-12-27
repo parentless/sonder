@@ -522,6 +522,22 @@ impl AppServices {
             .map(|store| store.set_sidebar_collapsed(collapsed))
     }
 
+    /// How Apple's library was left.
+    pub(super) fn apple_library(cx: &App) -> String {
+        cx.global::<Self>()
+            .store
+            .as_ref()
+            .and_then(|store| store.apple_library().ok())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn set_apple_library(saved: &str, cx: &mut App) -> Option<anyhow::Result<()>> {
+        cx.global_mut::<Self>()
+            .store
+            .as_mut()
+            .map(|store| store.set_apple_library(saved))
+    }
+
     /// Saves the folders Local Files reads.
     pub(super) fn set_local_folders(
         folders: &[std::path::PathBuf],
