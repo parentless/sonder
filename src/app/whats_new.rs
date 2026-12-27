@@ -41,6 +41,30 @@ const MONTHS: &[Month] = &[
         name: "December 2026",
         days: &[
             Day {
+                date: "Dec 27, 2026",
+                releases: &[Release {
+                    version: "0.8.116",
+                    notes: &[
+                        Note(
+                            New,
+                            "An Apple theme in Settings, Themes: bright, with your library on the side, back and forward arrows and a big picture on artist pages. It is off until you turn it on.",
+                        ),
+                        Note(
+                            New,
+                            "Voice play can add a song to the queue, go back to the last one, and turn the music up or down.",
+                        ),
+                        Note(
+                            Better,
+                            "Voice play understands you when you ask in your own words.",
+                        ),
+                        Note(
+                            Better,
+                            "New theme: a flat back arrow, and Jump back in offers the albums you played last while you have no playlists.",
+                        ),
+                    ],
+                }],
+            },
+            Day {
                 date: "Dec 24, 2026",
                 releases: &[
                     Release {

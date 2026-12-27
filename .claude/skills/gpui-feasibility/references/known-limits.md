@@ -66,3 +66,22 @@ Checked 2026-11-24 unless a row says otherwise.
 - Reduced motion: `cx.reduce_motion()` must snap, not animate.
 - Pixel baselines come from macOS 15 CI; local newer macOS shows false
   differences. Judge by where pixels differ.
+
+## Learned building the Apple theme (2026-12-27)
+
+- A row floating over one page and sitting above all others: keep the page
+  clipped below the row and tint behind both, instead of scrolling pages under
+  it. Anything that does go under it (the artist page) must also pad its other
+  views, such as "Show all".
+- `gpui_kit::component::input::Input` adds its own side padding and is taller
+  than its text. In a custom pill use `.px_0()`, or long prompts are pushed and
+  clipped. Text in a placeholder is clipped, not ellipsised: pick a shorter one
+  when the field is narrow.
+- A round picture is a square element with `rounded(width * 0.5)`; a percent
+  width gives ellipses.
+- `row_button`/`control` return `Stateful<Div>`; `.test_support()` changes the
+  type, so call it last. `window.click` in tests only finds observed elements.
+- The artist page sets its dock progress in two places (the list's scroll
+  handler and render). Both must branch on the same themes.
+- Drawn-over-everything controls (window buttons) are a separate view from the
+  row under them: give them their colour and position from the same state.
