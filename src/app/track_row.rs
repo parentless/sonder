@@ -16,6 +16,56 @@ pub(super) const LIKE_COLUMN_WIDTH: Rems = Rems(2.25);
 const ACTIONS_MENU_OFFSET: Rems = Rems(0.25);
 const ACTIONS_MENU_WINDOW_MARGIN: Rems = Rems(0.5);
 
+/// A row's columns: the side padding, the number, the room after the title,
+/// the heart, the time, and how much wider the title is than the album.
+#[derive(Clone, Copy)]
+struct Columns {
+    side: Rems,
+    index: Rems,
+    gutter: Rems,
+    like: Rems,
+    time: Rems,
+    title_grow: f32,
+}
+
+fn columns(palette: CadencePalette, narrow: bool) -> Columns {
+    if palette.apple() {
+        Columns {
+            side: Rems(0.),
+            index: apple::rems(38.),
+            gutter: COLUMN_GUTTER,
+            like: apple::rems(34.),
+            time: apple::rems(48.),
+            title_grow: 1.4,
+        }
+    } else if narrow {
+        Columns {
+            side: Rems(0.5),
+            index: Rems(2.),
+            gutter: Rems(0.25),
+            like: Rems(2.),
+            time: Rems(3.),
+            title_grow: 1.,
+        }
+    } else {
+        Columns {
+            side: Rems(0.75),
+            index: INDEX_COLUMN_WIDTH,
+            gutter: COLUMN_GUTTER,
+            like: LIKE_COLUMN_WIDTH,
+            time: TIME_COLUMN_WIDTH,
+            title_grow: 1.,
+        }
+    }
+}
+
+/// A flexible column that takes `grow` shares of the spare width.
+fn share(grow: f32) -> Div {
+    let mut column = div().flex_1().min_w_0();
+    column.style().flex_grow = Some(grow);
+    column
+}
+
 /// The column header for a track list. Lives beside `TrackRow` so the fixed
 /// columns cannot drift out of step with the rows they label.
 /// With `plays`, the column where the album goes counts plays instead, and
@@ -26,25 +76,32 @@ pub(super) fn track_list_header(
     plays: bool,
     xray: bool,
 ) -> impl IntoElement {
+    let columns = columns(palette, false);
     div()
         .id("track-list-header")
         .test_support()
-        .h_10()
         .flex_none()
-        .px_3()
+        .px(columns.side)
         .flex()
         .items_center()
-        .text_size(tokens::BODY_TEXT)
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .text_color(rgb(palette.text_muted))
-        .child(
-            div()
-                .w(INDEX_COLUMN_WIDTH)
-                .flex_none()
-                .text_center()
-                .child("#"),
-        )
-        .child(div().flex_1().min_w_0().pr(COLUMN_GUTTER).child("Title"))
+        .map(|header| {
+            if palette.apple() {
+                header
+                    .h(apple::rems(30.))
+                    .mb(apple::rems(6.))
+                    .border_b_1()
+                    .border_color(rgb(palette.border))
+                    .text_size(apple::rems(11.5))
+            } else {
+                header
+                    .h_10()
+                    .text_size(tokens::BODY_TEXT)
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            }
+        })
+        .child(div().w(columns.index).flex_none().text_center().child("#"))
+        .child(share(columns.title_grow).pr(columns.gutter).child("Title"))
         .when(!compact, |header| {
             header.child(if xray {
                 xray_cells(
@@ -60,10 +117,10 @@ pub(super) fn track_list_header(
                     .child(if plays { "" } else { "Album" })
             })
         })
-        .child(div().w(LIKE_COLUMN_WIDTH).flex_none())
+        .child(div().w(columns.like).flex_none())
         .child(
             div()
-                .w(TIME_COLUMN_WIDTH)
+                .w(columns.time)
                 .flex_none()
                 .flex()
                 .items_center()
@@ -197,16 +254,24 @@ pub(super) fn track_skeleton_row(
     const ARTISTS: [f32; 4] = [0.3, 0.42, 0.24, 0.36];
     // The slot a row sits in has this much room above and below it, as in
     // `TrackRow`.
-    div().w_full().flex_none().py(Rems(0.125)).child(
+    let columns = columns(palette, false);
+    let (height, slot_pad) = if palette.apple() {
+        (apple::TRACK_ROW_HEIGHT, Rems(0.))
+    } else if dense {
+        (Rems(3.25), Rems(0.125))
+    } else {
+        (Rems(3.75), Rems(0.125))
+    };
+    div().w_full().flex_none().py(slot_pad).child(
         div()
             .w_full()
-            .h(if dense { Rems(3.25) } else { Rems(3.75) })
-            .px_3()
+            .h(height)
+            .px(columns.side)
             .flex()
             .items_center()
             .child(
                 div()
-                    .w(INDEX_COLUMN_WIDTH)
+                    .w(columns.index)
                     .h_8()
                     .flex_none()
                     .flex()
@@ -217,10 +282,8 @@ pub(super) fn track_skeleton_row(
                     .child((index + 1).to_string()),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .pr(COLUMN_GUTTER)
+                share(columns.title_grow)
+                    .pr(columns.gutter)
                     .flex()
                     .items_center()
                     .gap_2p5()
@@ -266,10 +329,10 @@ pub(super) fn track_skeleton_row(
                         )),
                 )
             })
-            .child(div().w(LIKE_COLUMN_WIDTH).flex_none())
+            .child(div().w(columns.like).flex_none())
             .child(
                 div()
-                    .w(TIME_COLUMN_WIDTH)
+                    .w(columns.time)
                     .flex_none()
                     .flex()
                     .items_center()
@@ -320,6 +383,7 @@ pub(super) struct TrackRow {
     compact: bool,
     dense: bool,
     hide_artwork: bool,
+    unnumbered: bool,
     /// The plays shown where the album would be: `Some` turns the column on,
     /// and holds nothing until Spotify has said.
     plays: Option<Option<u64>>,
@@ -365,6 +429,7 @@ impl TrackRow {
             compact: false,
             dense: false,
             hide_artwork: false,
+            unnumbered: false,
             plays: None,
             xray: None,
             lyrics: false,
@@ -427,6 +492,12 @@ impl TrackRow {
 
     pub(super) fn striped(mut self, striped: bool) -> Self {
         self.striped = striped;
+        self
+    }
+
+    /// Leaves out the number column; the row itself still plays the song.
+    pub(super) fn unnumbered(mut self, unnumbered: bool) -> Self {
+        self.unnumbered = unnumbered;
         self
     }
 
@@ -603,7 +674,8 @@ impl RenderOnce for TrackRow {
         let rem_size = window.rem_size();
         // Rows are clear at rest, so a cover's colour wash shows through them.
         let highlight = components::row_glass(palette, false);
-        let base = if self.current {
+        let apple = palette.apple();
+        let base = if self.current && !apple {
             components::row_glass(palette, true)
         } else if self.striped {
             components::row_stripe(palette)
@@ -649,30 +721,53 @@ impl RenderOnce for TrackRow {
                 palette,
                 &self.image_cache,
                 self.track.artwork_url.as_deref(),
-                tokens::TRACK_ARTWORK,
+                if apple {
+                    tokens::ArtworkSize {
+                        size: apple::rems(36.),
+                        radius: apple::rems(5.),
+                    }
+                } else {
+                    tokens::TRACK_ARTWORK
+                },
                 CadenceIcon::MusicNote,
             )
         });
         let on_play = self.on_play;
         let on_restart = self.on_restart;
-        let (side_pad, index_width, gutter, like_width, time_width) = if self.narrow {
-            (Rems(0.5), Rems(2.), Rems(0.25), Rems(2.), Rems(3.))
+        let Columns {
+            side: side_pad,
+            index: index_width,
+            gutter,
+            like: like_width,
+            time: time_width,
+            title_grow,
+        } = columns(palette, self.narrow);
+        let height = if apple {
+            apple::TRACK_ROW_HEIGHT
+        } else if self.dense {
+            Rems(3.25)
         } else {
-            (
-                Rems(0.75),
-                INDEX_COLUMN_WIDTH,
-                COLUMN_GUTTER,
-                LIKE_COLUMN_WIDTH,
-                TIME_COLUMN_WIDTH,
-            )
+            Rems(3.75)
+        };
+        let unnumbered = self.unnumbered;
+        let side_pad = if unnumbered {
+            apple::rems(6.)
+        } else {
+            side_pad
         };
         let row = components::row_button(palette, ("spotify-track", index))
             .test_support()
             .group("track-row")
             .w_full()
-            .h(if self.dense { Rems(3.25) } else { Rems(3.75) })
+            .h(height)
             .px(side_pad)
-            .rounded_lg()
+            .map(|row| {
+                if apple {
+                    row.rounded(apple::rems(7.))
+                } else {
+                    row.rounded_lg()
+                }
+            })
             .justify_start()
             .bg(base)
             // In Y2K the playing row is a pearl capsule.
@@ -684,7 +779,7 @@ impl RenderOnce for TrackRow {
                 }
             })
             .when_some(self.on_hover, |row, handler| row.on_hover(handler))
-            .child(
+            .children((!unnumbered).then(|| {
                 div()
                     .id(("track-index", index))
                     .test_support()
@@ -747,8 +842,14 @@ impl RenderOnce for TrackRow {
                             } else {
                                 CadenceIcon::Play
                             },
-                            tokens::CONTROL_ICON,
-                            if self.current {
+                            if apple {
+                                apple::rems(12.)
+                            } else {
+                                tokens::CONTROL_ICON
+                            },
+                            if self.current && apple {
+                                palette.accent_text
+                            } else if self.current {
                                 palette.on_candy(palette.text_primary)
                             } else {
                                 palette.text_primary
@@ -769,12 +870,10 @@ impl RenderOnce for TrackRow {
                                 })
                             },
                         ),
-                    ),
-            )
+                    )
+            }))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
+                share(title_grow)
                     .pr(gutter)
                     .flex()
                     .items_center()
@@ -797,7 +896,11 @@ impl RenderOnce for TrackRow {
                             .flex_col()
                             .child(
                                 ellipsized_line()
-                                    .text_size(tokens::BODY_TEXT)
+                                    .text_size(if apple {
+                                        apple::rems(13.5)
+                                    } else {
+                                        tokens::BODY_TEXT
+                                    })
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(rgb(if self.current {
                                         palette.marked(palette.text_primary)
@@ -809,6 +912,9 @@ impl RenderOnce for TrackRow {
                             .child(
                                 div()
                                     .text_xs()
+                                    // Apple's short rows have no room for a
+                                    // second line of artists.
+                                    .when(apple, |line| line.line_clamp(1))
                                     .text_color(rgb(palette.text_muted))
                                     .child(artists),
                             ),
@@ -843,7 +949,11 @@ impl RenderOnce for TrackRow {
             })
             .child(
                 div()
-                    .w(like_width)
+                    .w(if unnumbered && self.like.is_none() {
+                        Rems(0.)
+                    } else {
+                        like_width
+                    })
                     .flex_none()
                     .flex()
                     .items_center()
@@ -863,7 +973,8 @@ impl RenderOnce for TrackRow {
                                 // Pointer-only, like the play glyph: the row's
                                 // context menu is the keyboard way to like.
                                 .tab_stop(false)
-                                .opacity(0.)
+                                // A liked song keeps its red heart in Apple.
+                                .opacity(if apple && liked { 1. } else { 0. })
                                 .group_hover("track-row", |style| {
                                     style.opacity(if busy { 0.6 } else { 1. })
                                 })
@@ -873,8 +984,16 @@ impl RenderOnce for TrackRow {
                                     } else {
                                         CadenceIcon::Heart
                                     },
-                                    tokens::LIKE_ICON,
-                                    palette.text_primary,
+                                    if apple {
+                                        apple::rems(14.)
+                                    } else {
+                                        tokens::LIKE_ICON
+                                    },
+                                    if apple && liked {
+                                        palette.link
+                                    } else {
+                                        palette.text_primary
+                                    },
                                 ))
                                 .on_click(move |event, window, cx| {
                                     cx.stop_propagation();
@@ -949,7 +1068,7 @@ impl RenderOnce for TrackRow {
         div()
             .w_full()
             .flex_none()
-            .py(Rems(0.125))
+            .py(if apple { Rems(0.) } else { Rems(0.125) })
             .child(row)
             .into_any_element()
     }

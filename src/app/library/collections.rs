@@ -154,6 +154,30 @@ impl Library {
         }
     }
 
+    /// Lists as Spotify would answer them, for the screenshots.
+    #[cfg(test)]
+    pub(in crate::app) fn fixture_collections(
+        &mut self,
+        albums: Vec<model::Album>,
+        artists: Vec<model::Artist>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = SystemTime::now();
+        let page = Page {
+            items: albums,
+            next: None,
+            permission_missing: false,
+        };
+        self.saved_albums.take(None, Ok(page), now);
+        let page = Page {
+            items: artists,
+            next: None,
+            permission_missing: false,
+        };
+        self.followed_artists.take(None, Ok(page), now);
+        cx.notify();
+    }
+
     /// "Try again": the page that failed.
     pub(in crate::app) fn retry_saved_albums(&mut self, cx: &mut Context<Self>) {
         let offset = self.saved_albums.next.filter(|_| self.saved_albums.loaded);

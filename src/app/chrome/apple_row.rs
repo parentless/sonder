@@ -11,8 +11,6 @@ pub(in crate::app) struct AppleRow {
     pub(in crate::app) can_forward: bool,
     /// The width the row does not get: the sidebar, and a panel beside.
     pub(in crate::app) taken: Rems,
-    /// A panel stands to the right of the row.
-    pub(in crate::app) beside: bool,
     /// The page's picture reaches under the row.
     pub(in crate::app) over_photo: bool,
 }
@@ -289,9 +287,10 @@ impl Toolbar {
                         anchor.child(deferred(self.account_menu(palette, menu_progress, cx)))
                     }),
             )
-            // The window's buttons are drawn over everything by the workspace;
-            // the row only keeps their room.
-            .child(div().flex_none().w(if own_controls && !state.beside {
+            // The window's buttons are drawn over everything by the workspace,
+            // left of a panel that stands beside; the row only keeps their
+            // room.
+            .child(div().flex_none().w(if own_controls {
                 window_buttons_width() + apple::rems(12.)
             } else {
                 apple::PAGE_SIDE

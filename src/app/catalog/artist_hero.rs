@@ -17,6 +17,8 @@ const TALLEST: f32 = 37.5;
 const GROWS_FROM: f32 = 1376. / 452.;
 /// How far the photo runs on under the Popular heading.
 const RUNS_ON: f32 = 4.25;
+/// Apple's picture: one height, to the window's top edge.
+const APPLE_HEIGHT: f32 = 390. / 16.;
 /// The words' place in the header's bottom left corner, in rems.
 const INSET: f32 = 2.;
 const BOTTOM: f32 = 2.5;
@@ -126,6 +128,11 @@ impl ArtistPage {
         self.hero.ready_at.is_some()
     }
 
+    /// The artist's small square photo, for its colour.
+    pub(in crate::app) fn portrait_url(&self) -> Option<String> {
+        self.artist.as_ref()?.artwork_url.clone()
+    }
+
     fn picture_url(&self) -> Option<String> {
         let artist = self.artist.as_ref()?;
         artist
@@ -166,8 +173,13 @@ impl ArtistPage {
         let rem = window.rem_size();
         let unit = |value: f32| Rems(value).to_pixels(rem);
         let width = self.hero_width(window);
+        let apple = appearance::Appearance::palette(cx).apple();
         let tallest = unit(TALLEST).min(unit(HEIGHT).max(window.viewport_size().height * 0.62));
-        let height = (width / GROWS_FROM).max(unit(HEIGHT)).min(tallest);
+        let height = if apple {
+            unit(APPLE_HEIGHT)
+        } else {
+            (width / GROWS_FROM).max(unit(HEIGHT)).min(tallest)
+        };
         if self.hero.height != height {
             self.hero.height = height;
             self.content_state.remeasure_items(0..1);
@@ -188,7 +200,10 @@ impl ArtistPage {
             self.image_cache.update(cx, |cache, cx| {
                 if picture.banner {
                     let banner = cache.artist_picture(&picture.url, window, cx)?.ok()?;
-                    let dark = appearance::Appearance::palette(cx).dark;
+                    // Apple's words are white on a dark wash in both
+                    // appearances.
+                    let palette = appearance::Appearance::palette(cx);
+                    let dark = palette.dark || palette.apple();
                     let heavy = artist_art::words_need_more_wash(&banner, dark);
                     Some((banner.size(0), 0, heavy))
                 } else {
@@ -230,9 +245,15 @@ impl ArtistPage {
         }
 
         let palette = appearance::Appearance::palette(cx);
-        let wash = self.hero.colour.map_or(palette.surface_raised, |colour| {
-            artist_art::tint(colour, palette.dark).wash
-        });
+        let wash = if palette.apple() {
+            self.hero
+                .colour
+                .map_or(0x17181B, |colour| artist_art::mix(0x000000, colour, 0.34))
+        } else {
+            self.hero.colour.map_or(palette.surface_raised, |colour| {
+                artist_art::tint(colour, palette.dark).wash
+            })
+        };
         if self
             .hero
             .wash
@@ -259,12 +280,18 @@ impl ArtistPage {
     /// Tells the toolbar whether the big name has left the view, which is when
     /// it shows the small one.
     pub(super) fn update_dock(&self, rem: Pixels, cx: &mut Context<Self>) {
-        if !appearance::Appearance::palette(cx).new_look() {
+        let palette = appearance::Appearance::palette(cx);
+        if !palette.new_look() && !palette.apple() {
             return;
         }
         let top = self.content_state.logical_scroll_top();
-        let name_bottom = self.hero.height
-            - Rems(BOTTOM + ACTIONS + ACTIONS_GAP + LISTENERS + LISTENERS_GAP).to_pixels(rem);
+        // Apple's row turns solid a little before the name goes under it.
+        let name_bottom = if palette.apple() {
+            apple::rems(230.).to_pixels(rem)
+        } else {
+            self.hero.height
+                - Rems(BOTTOM + ACTIONS + ACTIONS_GAP + LISTENERS + LISTENERS_GAP).to_pixels(rem)
+        };
         let gone = (self.releases.show_all && self.releases.shelves.is_some())
             || top.item_ix > 0
             || (self.hero.height > px(0.) && top.offset_in_item >= name_bottom);
@@ -272,7 +299,113 @@ impl ArtistPage {
             .update(cx, |header, cx| header.set_name_gone(gone, cx));
     }
 
+    /// Apple's head: the picture to the window's top edge with the name in
+    /// white over it, or the plain page when the artist has none.
+    fn apple_hero(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.page_palette(cx);
+        let rem = window.rem_size();
+        let width = self.hero_width(window);
+        let height = apple::rems(390.).to_pixels(rem);
+        let picture = self.hero_picture(palette, width, height, rem, cx);
+        // White only once there is a picture to read it on.
+        let (ink, soft) = if picture.is_some() {
+            (0xFFFFFF, 0xFFFFFF)
+        } else {
+            (palette.text_primary, palette.text_muted)
+        };
+        let motion = self.header_motion.read(cx);
+        let name = motion.name.clone();
+        let listeners = motion.listeners.clone();
+        let size = if name.chars().count() > 18 { 40. } else { 56. };
+        let loading = self.tracks.is_empty() && !self.loaded;
+        let playable = loading || !self.tracks.is_empty();
+        let play = components::play_circle(palette, "artist-play")
+            .aria_label(if loading {
+                "Play popular songs, unavailable"
+            } else {
+                "Play popular songs"
+            })
+            .when(!loading, |button| {
+                button.on_click(cx.listener(|this, _, _, cx| this.play_popular(false, cx)))
+            })
+            .test_support();
+        let shuffle = components::row_button(palette, "artist-shuffle")
+            .aria_label(if loading {
+                "Shuffle popular songs, unavailable"
+            } else {
+                "Shuffle popular songs"
+            })
+            .size(apple::rems(34.))
+            .flex_none()
+            .rounded_full()
+            .hover(|style| style.bg(apple::veil(palette)))
+            .child(components::icon(
+                CadenceIcon::Shuffle,
+                apple::rems(19.),
+                apple::icon_ink(palette),
+            ))
+            .when(!loading, |button| {
+                button.on_click(cx.listener(|this, _, _, cx| this.play_popular(true, cx)))
+            })
+            .test_support();
+        div()
+            .id("artist-header")
+            .relative()
+            .w_full()
+            .h(height)
+            .flex_none()
+            .children(picture)
+            .child(
+                div()
+                    .absolute()
+                    .left(apple::PAGE_SIDE.to_pixels(rem))
+                    .right(apple::PAGE_SIDE.to_pixels(rem))
+                    .bottom(apple::rems(12.).to_pixels(rem))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(
+                        div()
+                            .id("artist-name")
+                            .w_full()
+                            .text_size(apple::rems(size))
+                            .line_height(apple::rems(size * 1.16))
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(rgb(ink))
+                            .text_ellipsis()
+                            .line_clamp(2)
+                            .child(name)
+                            .test_support(),
+                    )
+                    .child(
+                        div()
+                            .id("artist-listeners")
+                            .h(apple::rems(18.))
+                            .text_size(apple::rems(13.))
+                            .line_height(apple::rems(18.))
+                            .text_color(rgb(soft))
+                            .children(listeners)
+                            .test_support(),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(apple::rems(12.))
+                            .mt(apple::rems(14.))
+                            .h(apple::rems(46.))
+                            .when(loading, |row| row.opacity(0.45))
+                            .when(playable, |row| row.child(play).child(shuffle)),
+                    ),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
     pub(super) fn hero(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if appearance::Appearance::palette(cx).apple() {
+            return self.apple_hero(window, cx);
+        }
         let palette = self.page_palette(cx);
         let rem = window.rem_size();
         let unit = |value: f32| Rems(value).to_pixels(rem);
@@ -404,7 +537,11 @@ impl ArtistPage {
         let aspect = self.hero.aspect.max(0.1);
         let pad = self.hero.pad;
         // The header's own height, which the layer runs past.
-        let header = height - Rems(RUNS_ON).to_pixels(rem);
+        let header = if palette.apple() {
+            height
+        } else {
+            height - Rems(RUNS_ON).to_pixels(rem)
+        };
         // Pictures are drawn a little past the card's edge, so that a
         // stretched one's outermost pixels do not show as a line.
         let bleed = px(6.);
@@ -513,12 +650,28 @@ impl ArtistPage {
                         ),
                 )
                 .children(wash)
+                // Apple's row stands on the picture, so its top is dimmed.
+                .when(palette.apple(), |layer| {
+                    layer.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(apple::rems(120.))
+                            .bg(gpui_kit::linear_gradient(
+                                180.,
+                                gpui_kit::linear_color_stop(rgb(0x000000).opacity(0.42), 0.),
+                                gpui_kit::linear_color_stop(rgb(0x000000).opacity(0.), 1.),
+                            )),
+                    )
+                })
                 .child(
                     div()
                         .absolute()
                         .left_0()
                         .right_0()
-                        .top(height * 0.42)
+                        .top(height * if palette.apple() { 0.7 } else { 0.42 })
                         .bottom_0()
                         .bg(gpui_kit::linear_gradient(
                             180.,

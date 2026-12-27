@@ -18,7 +18,7 @@ fn stripes_allowed(
     striped_lists: bool,
     plain_rows: bool,
 ) -> bool {
-    !palette.new_look() && striped_rows && (!plain_rows || striped_lists)
+    !palette.new_look() && !palette.apple() && striped_rows && (!plain_rows || striped_lists)
 }
 
 pub(super) struct TrackList {
@@ -283,7 +283,23 @@ impl TrackList {
 
     /// Whether rows use the narrow layout, which drops the album column.
     pub(super) fn is_compact(&self, window: &Window, cx: &App) -> bool {
-        self.queue_mode || new_look::is_compact_song_list(window, cx)
+        // Apple's albums carry no Album column, unless it holds something
+        // else.
+        let bare_album = appearance::Appearance::palette(cx).apple()
+            && self.current_album_id.is_some()
+            && !self.plays_column
+            && !self.xray_column;
+        bare_album
+            || self.bare_rows(cx)
+            || self.queue_mode
+            || new_look::is_compact_song_list(window, cx)
+    }
+
+    /// Apple's short lists of songs, the queue and the ones beside a search's
+    /// best match, carry neither numbers nor albums.
+    fn bare_rows(&self, cx: &App) -> bool {
+        (self.queue_mode || (self.inline_rows && !self.plays_column))
+            && appearance::Appearance::palette(cx).apple()
     }
 
     /// The titles above the rows, for pages that scroll the list with
@@ -407,7 +423,9 @@ impl TrackList {
                 .album_ref
                 .as_ref()
                 .is_some_and(|album| album.source_id.is_some());
-        let like = (provider == model::Provider::Spotify).then(|| {
+        // Apple's narrow queue leaves the heart to the row's menu.
+        let like_shown = !(self.queue_mode && palette.apple());
+        let like = (provider == model::Provider::Spotify && like_shown).then(|| {
             let library = self.library.read(cx);
             (
                 library.is_spotify_liked(&track),
@@ -445,6 +463,7 @@ impl TrackList {
             })
             .dense(self.inline_rows)
             .hide_artwork(self.current_album_id.is_some())
+            .unnumbered(self.bare_rows(cx))
             .lyrics(lyrics)
             .plays(
                 self.plays_column

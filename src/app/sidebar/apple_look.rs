@@ -169,6 +169,25 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// A view of the library, set without clicking through to it.
+    #[cfg(test)]
+    pub(in crate::app) fn fixture_view(
+        &mut self,
+        choices: Choices,
+        find: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apple.choices = choices;
+        if let Some(words) = find {
+            self.toggle_library_search(window, cx);
+            if let Some((input, _)) = &self.apple.find {
+                input.update(cx, |input, cx| input.set_value(words, window, cx));
+            }
+        }
+        cx.notify();
+    }
+
     fn toggle_library_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.apple.find.take().is_none() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search your library"));

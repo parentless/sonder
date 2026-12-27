@@ -13,6 +13,9 @@ use super::*;
 use gpui_kit::TestSupportExt as _;
 use std::time::SystemTime;
 
+mod apple_page;
+use crate::app::apple::library_model::Tile;
+
 /// New releases are one request to Spotify's feed, so Home looks again every
 /// half hour a visit finds it stale.
 const RELEASES_STALE_TIME: Duration = Duration::from_secs(30 * 60);
@@ -1197,6 +1200,9 @@ impl HomePage {
 impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
+        if palette.apple() {
+            return self.apple_page(window, cx);
+        }
         // Room for the page in the pixels it comes to at 100% zoom: the window
         // less the sidebar and the page's own margins.
         let mut room = new_look::page_width(window, cx) / window.rem_size() * 16. - PAGE_CHROME;
@@ -1319,6 +1325,7 @@ impl Render for HomePage {
                     ),
             )
             .child(components::scrollbar(&self.scroll))
+            .into_any_element()
     }
 }
 

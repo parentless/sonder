@@ -72,6 +72,11 @@ fn queue_beside(cx: &App) -> Option<PageRoom> {
     cx.try_global::<QueueBeside>().and_then(|queue| queue.0)
 }
 
+/// How wide the page is, once a theme has worked it out for this frame.
+pub(super) fn page_card(cx: &App) -> Option<Pixels> {
+    queue_beside(cx).map(|room| room.card)
+}
+
 /// The width a page chooses its layout by: the window's, less the queue card
 /// standing beside it.
 pub(super) fn page_width(window: &Window, cx: &App) -> Pixels {

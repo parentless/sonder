@@ -687,6 +687,15 @@ impl PlaylistPage {
 /// Equal breathing room above and below detail-page artwork.
 const DETAIL_HEADER_PADDING: Rems = Rems(3.5);
 
+/// The margin at each side of a scrolling album or playlist.
+fn list_side(palette: CadencePalette) -> Rems {
+    if palette.apple() {
+        apple::PAGE_SIDE
+    } else {
+        Rems(2.)
+    }
+}
+
 /// ISO release dates sort chronologically without allocating or adding a date
 /// library. Spotify also returns year-only and month-only precision.
 fn album_release_key(album: &model::Album) -> Option<(u16, u8, u8)> {
@@ -1475,7 +1484,7 @@ impl ArtistPage {
             );
         components::button(palette, ("artist-release", index))
             .test_support()
-            .w(tokens::ALBUM_CARD_ARTWORK.size + Rems(1.))
+            .w(release_art(palette).size + Rems(1.))
             .flex_none()
             .min_w_0()
             .h(tokens::ALBUM_CARD_HEIGHT)
@@ -1487,7 +1496,7 @@ impl ArtistPage {
             .hover(|style| style.bg(rgb(palette.surface_hover)))
             .child(
                 div()
-                    .w(tokens::ALBUM_CARD_ARTWORK.size)
+                    .w(release_art(palette).size)
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -1497,7 +1506,7 @@ impl ArtistPage {
                         palette,
                         &self.image_cache,
                         release.album.artwork_url.as_deref(),
-                        tokens::ALBUM_CARD_ARTWORK,
+                        release_art(palette),
                         CadenceIcon::MusicNote,
                     ))
                     .child(
@@ -1539,6 +1548,7 @@ impl ArtistPage {
             });
         div()
             .px_8()
+            .when(palette.apple(), |d| d.px(apple::PAGE_SIDE))
             .w_full()
             .pt_6()
             .pb_3()
@@ -1555,6 +1565,7 @@ impl ArtistPage {
                             .id("artist-discography-heading")
                             .test_support()
                             .text_xl()
+                            .when(palette.apple(), |title| title.text_size(apple::rems(15.5)))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.text_primary))
                             .map(|heading| components::heading_face(heading, palette))
@@ -1604,6 +1615,9 @@ impl ArtistPage {
     ) -> AnyElement {
         let mut cards = div()
             .px_8()
+            .when(appearance::Appearance::palette(cx).apple(), |d| {
+                d.px(apple::PAGE_SIDE - Rems(0.5))
+            })
             .h(tokens::ALBUM_CARD_HEIGHT + Rems(0.5))
             .w_full()
             .flex()
@@ -1641,6 +1655,7 @@ impl ArtistPage {
             div()
                 .w_full()
                 .px_8()
+                .when(palette.apple(), |d| d.px(apple::PAGE_SIDE))
                 .pt(components::toolbar_overlap(palette) + Rems(1.))
                 .pb_4()
                 .flex()
@@ -1686,6 +1701,7 @@ impl ArtistPage {
             return div()
                 .w_full()
                 .px_8()
+                .when(palette.apple(), |d| d.px(apple::PAGE_SIDE))
                 .h(tokens::RELEASE_ROW_HEIGHT)
                 .child(
                     components::button(palette, ("release-row", index))
@@ -1755,6 +1771,7 @@ impl ArtistPage {
             .w_full()
             .h(tokens::RELEASE_ROW_HEIGHT * 2.)
             .px_8()
+            .when(palette.apple(), |d| d.px(apple::PAGE_SIDE))
             .flex()
             .items_center()
             .gap_3()
@@ -1965,7 +1982,8 @@ impl ArtistPage {
     ) -> AnyElement {
         let palette = self.page_palette(cx);
         if index == 0 {
-            let header = if appearance::Appearance::palette(cx).new_look() {
+            let look = appearance::Appearance::palette(cx);
+            let header = if look.new_look() || look.apple() {
                 self.hero(window, cx)
             } else {
                 self.header(window, cx)
@@ -1987,10 +2005,12 @@ impl ArtistPage {
             let rows = components::list_skeleton_rows(palette, 3);
             return div()
                 .px_8()
+                .when(palette.apple(), |d| d.px(apple::PAGE_SIDE))
                 // New keeps the heading's place, so nothing moves when the
                 // songs arrive.
                 .map(|page| {
-                    if appearance::Appearance::palette(cx).new_look() {
+                    let look = appearance::Appearance::palette(cx);
+                    if look.new_look() || look.apple() {
                         page.child(
                             div()
                                 .flex()
@@ -2029,6 +2049,7 @@ impl ArtistPage {
                 .id(id)
                 .test_support()
                 .text_xl()
+                .when(palette.apple(), |title| title.text_size(apple::rems(15.5)))
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.text_primary))
                 .map(|heading| components::heading_face(heading, palette))
@@ -2046,6 +2067,7 @@ impl ArtistPage {
         if index == 1 {
             return div()
                 .px_8()
+                .when(palette.apple(), |d| d.px(apple::PAGE_SIDE))
                 .w_full()
                 .pt_6()
                 .pb_3()
@@ -2065,6 +2087,7 @@ impl ArtistPage {
         let end = (start + columns).min(self.albums.len());
         let mut cards = div()
             .px_8()
+            .when(palette.apple(), |d| d.px(apple::PAGE_SIDE))
             .h(tokens::ALBUM_CARD_HEIGHT + Rems(0.5))
             .w_full()
             .flex()
@@ -2080,7 +2103,7 @@ impl ArtistPage {
             cards = cards.child(if loading_more {
                 album_skeleton_card(palette)
             } else {
-                div().w(tokens::ALBUM_CARD_ARTWORK.size + Rems(1.))
+                div().w(release_art(palette).size + Rems(1.))
             });
         }
         cards.into_any_element()
@@ -2101,6 +2124,7 @@ impl ArtistPage {
         let palette = self.page_palette(cx);
         div()
             .px_8()
+            .when(palette.apple(), |d| d.px(apple::PAGE_SIDE))
             .w_full()
             .flex()
             .flex_col()
@@ -2169,7 +2193,7 @@ impl ArtistPage {
         let source_id = album.source_id.clone();
         components::button(palette, ("artist-album", index))
             .test_support()
-            .w(tokens::ALBUM_CARD_ARTWORK.size + Rems(1.))
+            .w(release_art(palette).size + Rems(1.))
             .flex_none()
             .min_w_0()
             .h(tokens::ALBUM_CARD_HEIGHT)
@@ -2181,7 +2205,7 @@ impl ArtistPage {
             .hover(|style| style.bg(rgb(palette.surface_hover)))
             .child(
                 div()
-                    .w(tokens::ALBUM_CARD_ARTWORK.size)
+                    .w(release_art(palette).size)
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -2191,7 +2215,7 @@ impl ArtistPage {
                         palette,
                         &self.image_cache,
                         album.artwork_url.as_deref(),
-                        tokens::ALBUM_CARD_ARTWORK,
+                        release_art(palette),
                         CadenceIcon::MusicNote,
                     ))
                     .child(
@@ -2554,6 +2578,14 @@ impl AlbumPage {
     }
 }
 
+/// The best match of a search, by where it stands in its list.
+#[derive(Clone, Copy)]
+enum Top {
+    Artist(usize),
+    Album(usize),
+    Track(usize),
+}
+
 impl SearchPage {
     fn filter_chips(&self, palette: CadencePalette, cx: &mut Context<Self>) -> impl IntoElement {
         let chips = [
@@ -2578,6 +2610,12 @@ impl SearchPage {
                             label,
                             self.filter == filter,
                         )
+                        // Apple's chips are as small as the sidebar's.
+                        .when(palette.apple(), |chip| {
+                            chip.h(apple::rems(26.))
+                                .px(apple::rems(11.))
+                                .text_size(apple::rems(11.5))
+                        })
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.filter != filter {
@@ -2594,12 +2632,6 @@ impl SearchPage {
     /// listener, else an artist or album named exactly like the query, else
     /// the first artist, else the first album.
     fn top_result(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        #[derive(Clone, Copy)]
-        enum Top {
-            Artist(usize),
-            Album(usize),
-            Track(usize),
-        }
         let query = self.results_query.trim().to_lowercase();
         let named = self.top.as_ref().and_then(|top| match top {
             model::SearchTop::Artist(id) => self
@@ -2677,6 +2709,54 @@ impl SearchPage {
                 )
             }
         };
+        if palette.apple() {
+            let radius = match top {
+                Top::Artist(_) => apple::rems(48.),
+                _ => apple::rems(5.),
+            };
+            return Some(
+                components::row_button(palette, "search-top-result")
+                    .test_support()
+                    .w_full()
+                    .p(apple::rems(18.))
+                    .flex_col()
+                    .items_start()
+                    .justify_start()
+                    .gap(apple::rems(4.))
+                    .rounded(apple::rems(8.))
+                    .bg(rgb(palette.card))
+                    .hover(|style| style.bg(rgb(palette.card_hover)))
+                    .child(div().mb(apple::rems(14.)).child(components::artwork(
+                        palette,
+                        &cache,
+                        artwork_url.as_deref(),
+                        tokens::ArtworkSize {
+                            size: apple::rems(96.),
+                            radius,
+                        },
+                        icon,
+                    )))
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_size(apple::rems(22.))
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(rgb(palette.text_primary))
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_size(apple::rems(11.5))
+                            .text_color(rgb(palette.text_muted))
+                            .child(detail),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_top(top, cx)))
+                    .into_any_element(),
+            );
+        }
         Some(
             components::button(palette, "search-top-result")
                 .test_support()
@@ -2710,41 +2790,56 @@ impl SearchPage {
                         .child(name),
                 )
                 .child(components::page_detail(palette, detail).w_full().truncate())
-                .on_click(cx.listener(move |this, _, _, cx| match top {
-                    Top::Artist(index) => {
-                        if let Some(artist) = this.artists.get(index) {
-                            cx.emit(PageEvent::OpenArtist(model::ArtistRef {
-                                name: artist.name.clone(),
-                                source_id: Some(artist.source_id.clone()),
-                                spotify_uri: artist.spotify_uri.clone(),
-                            }));
-                        }
-                    }
-                    Top::Track(index) => {
-                        let tracks = this.tracks.clone();
-                        services::AppServices::player(cx).update(cx, |player, cx| {
-                            player.play_context(tracks, index, cx);
-                        });
-                    }
-                    Top::Album(index) => {
-                        if let Some(album) = this.albums.get(index) {
-                            cx.emit(PageEvent::OpenAlbum(model::AlbumRef {
-                                name: album.name.clone(),
-                                source_id: Some(album.source_id.clone()),
-                                spotify_uri: album.spotify_uri.clone(),
-                                artwork_url: album.artwork_url.clone(),
-                            }));
-                        }
-                    }
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_top(top, cx)))
                 .into_any_element(),
         )
+    }
+
+    /// Opens the featured match, or plays it when it is a song.
+    fn open_top(&mut self, top: Top, cx: &mut Context<Self>) {
+        let this = self;
+        match top {
+            Top::Artist(index) => {
+                if let Some(artist) = this.artists.get(index) {
+                    cx.emit(PageEvent::OpenArtist(model::ArtistRef {
+                        name: artist.name.clone(),
+                        source_id: Some(artist.source_id.clone()),
+                        spotify_uri: artist.spotify_uri.clone(),
+                    }));
+                }
+            }
+            Top::Track(index) => {
+                let tracks = this.tracks.clone();
+                services::AppServices::player(cx).update(cx, |player, cx| {
+                    player.play_context(tracks, index, cx);
+                });
+            }
+            Top::Album(index) => {
+                if let Some(album) = this.albums.get(index) {
+                    cx.emit(PageEvent::OpenAlbum(model::AlbumRef {
+                        name: album.name.clone(),
+                        source_id: Some(album.source_id.clone()),
+                        spotify_uri: album.spotify_uri.clone(),
+                        artwork_url: album.artwork_url.clone(),
+                    }));
+                }
+            }
+        }
     }
 
     fn artist_card(&self, index: usize, width: Rems, cx: &mut Context<Self>) -> AnyElement {
         let palette = appearance::Appearance::palette(cx);
         let artist = &self.artists[index];
         let cache = services::AppServices::image_cache(cx);
+        // Apple's artists are round.
+        let picture = if palette.apple() {
+            tokens::ArtworkSize {
+                size: width,
+                radius: width * 0.5,
+            }
+        } else {
+            tokens::SEARCH_ARTIST_ARTWORK
+        };
         components::button(palette, ("search-artist", index))
             .test_support()
             .w(width + Rems(0.75))
@@ -2754,13 +2849,14 @@ impl SearchPage {
             .items_start()
             .justify_start()
             .gap_2()
+            .when(palette.apple(), |card| card.gap_0p5())
             .rounded_xl()
             .hover(|style| style.bg(rgb(palette.surface_hover)))
             .child(components::rectangular_artwork(
                 palette,
                 &cache,
                 artist.artwork_url.as_deref(),
-                tokens::SEARCH_ARTIST_ARTWORK,
+                picture,
                 width,
                 CadenceIcon::Person,
             ))
@@ -2852,6 +2948,9 @@ impl Render for SearchPage {
                 .id(id)
                 .test_support()
                 .text_xl()
+                .when(palette.apple(), |heading| {
+                    heading.text_size(apple::rems(17.))
+                })
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.text_primary))
                 .map(|heading| components::heading_face(heading, palette))
@@ -2869,7 +2968,13 @@ impl Render for SearchPage {
             model::SEARCH_ALBUM_LIMIT
         };
         let card_width = |columns: usize| {
-            Rems(((available - (columns - 1) as f32) / columns as f32 - 0.75).max(1.))
+            let width = ((available - (columns - 1) as f32) / columns as f32 - 0.75).max(1.);
+            // Apple's cards stay small however wide the page is.
+            Rems(if palette.apple() {
+                width.min(apple::rems(130.).0)
+            } else {
+                width
+            })
         };
         let mut content = div().flex().flex_col().w_full().gap_6();
         if self.searching {
@@ -2920,7 +3025,14 @@ impl Render for SearchPage {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(heading("search-artists-heading", "Top Artists"))
+                .child(heading(
+                    "search-artists-heading",
+                    if palette.apple() {
+                        "Artists"
+                    } else {
+                        "Top Artists"
+                    },
+                ))
                 .when(self.artists.is_empty(), |section| {
                     section.child(components::page_detail(palette, "No artists found"))
                 })
@@ -2929,7 +3041,14 @@ impl Render for SearchPage {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(heading("search-albums-heading", "Top Albums"))
+                .child(heading(
+                    "search-albums-heading",
+                    if palette.apple() {
+                        "Albums"
+                    } else {
+                        "Top Albums"
+                    },
+                ))
                 .when(self.albums.is_empty(), |section| {
                     section.child(components::page_detail(palette, "No albums found"))
                 })
@@ -2957,9 +3076,19 @@ impl Render for SearchPage {
                             .flex()
                             .items_start()
                             .gap_6()
+                            // A narrow page stacks the two.
+                            .when(palette.apple() && available < 34., |row| {
+                                row.flex_col().items_stretch()
+                            })
                             .child(
                                 div()
-                                    .w(Rems(20.))
+                                    .w(if !palette.apple() {
+                                        Rems(20.)
+                                    } else if available < 34. {
+                                        Rems(available)
+                                    } else {
+                                        apple::rems(274.)
+                                    })
                                     .flex_none()
                                     .flex()
                                     .flex_col()
@@ -2985,7 +3114,7 @@ impl Render for SearchPage {
             .size_full()
             .min_h_0()
             .relative()
-            .bg(rgb(palette.surface))
+            .bg(palette.page_fill())
             .text_color(rgb(palette.text))
             .child(
                 div()
@@ -3000,17 +3129,24 @@ impl Render for SearchPage {
                             .map(|page| components::title_inset(page, palette))
                             .pr(px(48.))
                             .w_full()
-                            .child(components::page_heading(
-                                palette,
-                                "Search results",
-                                format!(
-                                    "Results for {}",
-                                    // What was searched, not what is being typed now.
-                                    self.requested
-                                        .as_ref()
-                                        .map_or(self.query.as_str(), |(asked, _)| asked.as_str())
-                                ),
-                            ))
+                            // Apple's search field already says what was asked.
+                            .when(palette.apple(), |page| {
+                                page.px(apple::PAGE_SIDE).pt(apple::PAGE_TOP)
+                            })
+                            .when(!palette.apple(), |page| {
+                                page.child(components::page_heading(
+                                    palette,
+                                    "Search results",
+                                    format!(
+                                        "Results for {}",
+                                        // What was searched, not what is being typed now.
+                                        self.requested
+                                            .as_ref()
+                                            .map_or(self.query.as_str(), |(asked, _)| asked
+                                                .as_str())
+                                    ),
+                                ))
+                            })
                             .child(
                                 content.relative().child(
                                     gpui_kit::canvas(
@@ -3131,6 +3267,40 @@ impl PlaylistPage {
             }),
             cx,
         );
+        if palette.apple() {
+            let play = components::play_circle(palette, "playlist-play")
+                .test_support()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.play(&playback_tracks, cx);
+                }));
+            let failed = self.xray_failed.then(|| {
+                div()
+                    .text_size(tokens::CAPTION_TEXT)
+                    .text_color(rgb(palette.text_muted))
+                    .child("Spotify would not share song details. Try again.")
+            });
+            return apple::page_header::header(
+                palette,
+                apple_cover(
+                    palette,
+                    &self.image_cache,
+                    artwork_url.as_deref(),
+                    CadenceIcon::Playlist,
+                    window,
+                    cx,
+                ),
+                "Playlist",
+                name,
+                div().child(self.apple_detail(cx)),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(apple::rems(12.))
+                    .child(play)
+                    .child(more)
+                    .children(failed),
+            );
+        }
         page_header()
             .child(detail_cover(
                 palette,
@@ -3179,6 +3349,33 @@ impl PlaylistPage {
             )
     }
 
+    /// Who made it, how many songs, and how long once all of them are here.
+    fn apple_detail(&self, cx: &App) -> String {
+        let Some(playlist) = self.selected.as_ref() else {
+            return "Spotify playlist".to_owned();
+        };
+        let me = services::AppServices::session(cx)
+            .read(cx)
+            .profile()
+            .is_some_and(|profile| playlist.owner == profile.display_name);
+        let owner = if me || playlist.owner == "You" {
+            "By you".to_owned()
+        } else if playlist.owner.is_empty() {
+            String::new()
+        } else {
+            format!("By {}", playlist.owner)
+        };
+        let count = playlist.track_count as usize;
+        let tracks = self.tracks.borrow();
+        let (known, ms) = tracks.tracks().fold((0usize, 0u64), |(known, ms), track| {
+            (known + 1, ms + u64::from(track.duration_ms))
+        });
+        apple::page_header::detail_line(&[
+            owner,
+            apple::page_header::songs_line(count, (known == count).then_some(ms)),
+        ])
+    }
+
     /// The way to try again after a failed load.
     fn retry_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let error = self.error.clone()?;
@@ -3211,8 +3408,18 @@ impl PlaylistPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = appearance::Appearance::palette(cx);
-        let pad = Rems(2.).to_pixels(window.rem_size());
+        let pad = list_side(palette).to_pixels(window.rem_size());
+        // The other looks leave room for their scrollbar at the right.
+        let end = if palette.apple() { pad } else { pad + px(16.) };
         let songs = self.track_list.read(cx).track_count();
+        if index == 0 && palette.apple() {
+            return div()
+                .w_full()
+                .px(pad)
+                .pt(apple::PAGE_TOP)
+                .child(self.header(window, cx))
+                .into_any_element();
+        }
         if index == 0 {
             let wash = cover_tint(&self.image_cache, self.artwork_url().as_deref(), window, cx)
                 .map(|colour| components::cover_wash(palette, colour, cx));
@@ -3229,7 +3436,7 @@ impl PlaylistPage {
             return div()
                 .w_full()
                 .pl(pad)
-                .pr(pad + px(16.))
+                .pr(end)
                 .child(self.track_list.read(cx).column_titles(palette, window, cx))
                 .into_any_element();
         }
@@ -3238,12 +3445,7 @@ impl PlaylistPage {
             let row = self.track_list.update(cx, |list, cx| {
                 list.row(index - track_list::ROWS_BEFORE, compact, window, cx)
             });
-            return div()
-                .w_full()
-                .pl(pad)
-                .pr(pad + px(16.))
-                .child(row)
-                .into_any_element();
+            return div().w_full().pl(pad).pr(end).child(row).into_any_element();
         }
         div().w_full().h(pad).into_any_element()
     }
@@ -3314,12 +3516,16 @@ impl Render for PlaylistPage {
         };
         if let Some(content) = content {
             let wash = cover_tint(&self.image_cache, artwork_url.as_deref(), window, cx)
+                .filter(|_| !palette.apple())
                 .map(|colour| components::cover_wash(palette, colour, cx));
             return components::page("playlist-page")
                 .relative()
-                .bg(rgb(palette.surface))
+                .bg(palette.page_fill())
                 .text_color(rgb(palette.text))
                 .pt(DETAIL_HEADER_PADDING + components::toolbar_overlap(palette))
+                .when(palette.apple(), |page| {
+                    page.px(apple::PAGE_SIDE).pt(apple::PAGE_TOP)
+                })
                 .children(wash)
                 .child(self.header(window, cx))
                 .child(
@@ -3342,7 +3548,7 @@ impl Render for PlaylistPage {
         self.rows.sync(
             &format!("playlist:{key}"),
             songs + track_list::ROWS_BEFORE + track_list::ROWS_AFTER,
-            tokens::TRACK_ROW_HEIGHT.to_pixels(window.rem_size()),
+            apple::row_slot(palette).to_pixels(window.rem_size()),
             window,
         );
         div()
@@ -3350,7 +3556,7 @@ impl Render for PlaylistPage {
             .relative()
             .size_full()
             .min_h_0()
-            .bg(rgb(palette.surface))
+            .bg(palette.page_fill())
             .text_color(rgb(palette.text))
             .child(self.rows.list(cx, |page, index, window, cx| {
                 page.list_item(index, window, cx)
@@ -3386,7 +3592,7 @@ fn album_skeleton_card(palette: CadencePalette) -> Div {
             .bg(rgb(palette.control))
     };
     div()
-        .w(tokens::ALBUM_CARD_ARTWORK.size + Rems(1.))
+        .w(release_art(palette).size + Rems(1.))
         .flex_none()
         .p_2()
         .flex()
@@ -3395,13 +3601,25 @@ fn album_skeleton_card(palette: CadencePalette) -> Div {
         .gap_2p5()
         .child(
             div()
-                .w(tokens::ALBUM_CARD_ARTWORK.size)
-                .h(tokens::ALBUM_CARD_ARTWORK.size)
-                .rounded(tokens::ALBUM_CARD_ARTWORK.radius)
+                .w(release_art(palette).size)
+                .h(release_art(palette).size)
+                .rounded(release_art(palette).radius)
                 .bg(rgb(palette.control)),
         )
         .child(bar(Rems(7.), Rems(0.9)))
         .child(bar(Rems(3.), Rems(0.75)))
+}
+
+/// A release's cover on an artist's page.
+fn release_art(palette: CadencePalette) -> tokens::ArtworkSize {
+    if palette.apple() {
+        tokens::ArtworkSize {
+            size: apple::rems(130.),
+            radius: apple::rems(5.),
+        }
+    } else {
+        tokens::ALBUM_CARD_ARTWORK
+    }
 }
 
 fn popular_heading(palette: CadencePalette) -> impl IntoElement {
@@ -3409,6 +3627,7 @@ fn popular_heading(palette: CadencePalette) -> impl IntoElement {
         .id("artist-popular-heading")
         .test_support()
         .text_xl()
+        .when(palette.apple(), |title| title.text_size(apple::rems(15.5)))
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .text_color(rgb(palette.text_primary))
         .map(|heading| components::heading_face(heading, palette))
@@ -3499,7 +3718,8 @@ impl ArtistPage {
 
 impl Render for ArtistPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if appearance::Appearance::palette(cx).new_look() {
+        let look = appearance::Appearance::palette(cx);
+        if look.new_look() || look.apple() {
             self.prepare_hero(window, cx);
             self.update_dock(window.rem_size(), cx);
         }
@@ -3664,7 +3884,8 @@ impl Render for ArtistPage {
                                         -content_state.scroll_px_offset_for_scrollbar().y / rem;
                                     let available =
                                         content_state.max_offset_for_scrollbar().y / rem;
-                                    let framed = appearance::Appearance::palette(cx).new_look();
+                                    let look = appearance::Appearance::palette(cx);
+                                    let framed = look.new_look() || look.apple();
                                     if framed {
                                         // The header's height goes by the card's width.
                                         let width = bounds.size.width;
@@ -3707,8 +3928,9 @@ impl Render for ArtistPage {
                                         });
                                     }
                                     let gap = Rems(0.5).to_pixels(window.rem_size());
-                                    let stride = (tokens::ALBUM_CARD_ARTWORK.size + Rems(1.5))
-                                        .to_pixels(window.rem_size());
+                                    let art = release_art(appearance::Appearance::palette(cx));
+                                    let stride =
+                                        (art.size + Rems(1.5)).to_pixels(window.rem_size());
                                     let available =
                                         bounds.size.width - Rems(4.).to_pixels(window.rem_size());
                                     let fits =
@@ -3931,6 +4153,38 @@ impl AlbumPage {
             }),
             cx,
         );
+        if palette.apple() {
+            let play = components::play_circle(palette, "album-play")
+                .test_support()
+                .on_click({
+                    let tracks = playback_tracks.clone();
+                    cx.listener(move |this, _, _, cx| {
+                        this.play(&tracks, cx);
+                    })
+                });
+            return apple::page_header::header(
+                palette,
+                apple_cover(
+                    palette,
+                    &self.image_cache,
+                    artwork_url.as_deref(),
+                    CadenceIcon::MusicNote,
+                    window,
+                    cx,
+                ),
+                "Album",
+                name,
+                detail
+                    .text_size(apple::rems(13.))
+                    .text_color(rgb(palette.text)),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(apple::rems(12.))
+                    .child(play)
+                    .when(!items_empty, |row| row.child(more)),
+            );
+        }
         page_header()
             .child(detail_cover(
                 palette,
@@ -3985,8 +4239,18 @@ impl AlbumPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = appearance::Appearance::palette(cx);
-        let pad = Rems(2.).to_pixels(window.rem_size());
+        let pad = list_side(palette).to_pixels(window.rem_size());
+        // The other looks leave room for their scrollbar at the right.
+        let end = if palette.apple() { pad } else { pad + px(16.) };
         let songs = self.track_list.read(cx).track_count();
+        if index == 0 && palette.apple() {
+            return div()
+                .w_full()
+                .px(pad)
+                .pt(apple::PAGE_TOP)
+                .child(self.header(window, cx))
+                .into_any_element();
+        }
         if index == 0 {
             let wash = cover_tint(&self.image_cache, self.artwork_url().as_deref(), window, cx)
                 .map(|colour| components::cover_wash(palette, colour, cx));
@@ -4003,7 +4267,7 @@ impl AlbumPage {
             return div()
                 .w_full()
                 .pl(pad)
-                .pr(pad + px(16.))
+                .pr(end)
                 .child(self.track_list.read(cx).column_titles(palette, window, cx))
                 .into_any_element();
         }
@@ -4012,12 +4276,7 @@ impl AlbumPage {
             let row = self.track_list.update(cx, |list, cx| {
                 list.row(index - track_list::ROWS_BEFORE, compact, window, cx)
             });
-            return div()
-                .w_full()
-                .pl(pad)
-                .pr(pad + px(16.))
-                .child(row)
-                .into_any_element();
+            return div().w_full().pl(pad).pr(end).child(row).into_any_element();
         }
         div().w_full().h(pad).into_any_element()
     }
@@ -4079,12 +4338,16 @@ impl Render for AlbumPage {
         };
         if let Some(content) = content {
             let wash = cover_tint(&self.image_cache, artwork_url.as_deref(), window, cx)
+                .filter(|_| !palette.apple())
                 .map(|colour| components::cover_wash(palette, colour, cx));
             return components::page("album-page")
                 .relative()
-                .bg(rgb(palette.surface))
+                .bg(palette.page_fill())
                 .text_color(rgb(palette.text))
                 .pt(DETAIL_HEADER_PADDING + components::toolbar_overlap(palette))
+                .when(palette.apple(), |page| {
+                    page.px(apple::PAGE_SIDE).pt(apple::PAGE_TOP)
+                })
                 .children(wash)
                 .child(self.header(window, cx))
                 .child(content)
@@ -4099,7 +4362,7 @@ impl Render for AlbumPage {
         self.rows.sync(
             &format!("album:{key}"),
             songs + track_list::ROWS_BEFORE + track_list::ROWS_AFTER,
-            tokens::TRACK_ROW_HEIGHT.to_pixels(window.rem_size()),
+            apple::row_slot(palette).to_pixels(window.rem_size()),
             window,
         );
         div()
@@ -4107,7 +4370,7 @@ impl Render for AlbumPage {
             .relative()
             .size_full()
             .min_h_0()
-            .bg(rgb(palette.surface))
+            .bg(palette.page_fill())
             .text_color(rgb(palette.text))
             .child(self.rows.list(cx, |page, index, window, cx| {
                 page.list_item(index, window, cx)
@@ -4265,6 +4528,27 @@ fn detail_cover(
             fallback,
         ))
         .child(components::cover_ring(palette, radius))
+}
+
+/// Apple's cover at the head of an album or playlist page.
+fn apple_cover(
+    palette: CadencePalette,
+    cache: &Entity<image_cache::BoundedImageCache>,
+    url: Option<&str>,
+    fallback: CadenceIcon,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    apple::page_header::cover(components::artwork(
+        palette,
+        cache,
+        url,
+        tokens::ArtworkSize {
+            size: apple::page_header::cover_size(window, cx),
+            radius: apple::rems(8.),
+        },
+        fallback,
+    ))
 }
 
 fn page_header() -> Div {

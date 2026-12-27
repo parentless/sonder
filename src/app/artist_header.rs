@@ -249,20 +249,23 @@ impl Render for ArtistHeader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let reduce_motion = cx.reduce_motion();
         let palette = appearance::Appearance::palette(cx);
-        let moving = if palette.new_look() {
+        // Apple's page is laid out as New's is: its own name, a row that
+        // fades in over it.
+        let framed = palette.new_look() || palette.apple();
+        let moving = if framed {
             self.fade(Instant::now(), reduce_motion)
         } else {
             self.advance(Instant::now(), reduce_motion)
         };
         // New's toolbar draws the dock, and has to hear of the last step too.
-        let unheard = palette.new_look() && self.drawn != self.current;
+        let unheard = framed && self.drawn != self.current;
         self.drawn = self.current;
         if moving || unheard {
             let view = cx.entity_id();
             window.on_next_frame(move |_, cx| cx.notify(view));
         }
         // New's page holds its own identity, and its toolbar draws the dock.
-        if palette.new_look() {
+        if framed {
             return div();
         }
         let p = self.current;

@@ -75,6 +75,8 @@ enum Scene {
     DialEmpty,
     Artist,
     ArtistLoading,
+    /// What only Apple has, drawn only by its preview.
+    Apple(AppleScene),
     ArtistDiscography,
     ArtistShelves,
     ArtistAllReleases,
@@ -176,6 +178,182 @@ enum Scene {
     QueueFocus {
         open: bool,
     },
+}
+
+#[derive(Clone, Copy)]
+enum AppleScene {
+    Home,
+    Liked,
+    Playlists,
+    Playlist,
+    LongNames,
+    Albums,
+    Artists,
+    List,
+    Find,
+    Rail,
+    Empty,
+    Devices,
+    Account,
+}
+
+/// A made-up cover: two colours and a round shape, picture number `index`.
+fn made_up_cover(index: usize) -> image::RgbaImage {
+    const COLOURS: [([u8; 3], [u8; 3]); 6] = [
+        ([255, 125, 134], [255, 28, 53]),
+        ([84, 130, 220], [20, 34, 90]),
+        ([255, 179, 0], [193, 78, 0]),
+        ([120, 92, 232], [52, 20, 120]),
+        ([40, 190, 130], [6, 80, 96]),
+        ([120, 124, 130], [20, 22, 26]),
+    ];
+    let (light, deep) = COLOURS[index % COLOURS.len()];
+    image::RgbaImage::from_fn(256, 256, |x, y| {
+        let (x, y) = (x as f32 / 256., y as f32 / 256.);
+        let mut t = (x + y) / 2.;
+        if (x - 0.58).hypot(y - 0.46) < 0.24 {
+            t = 1. - t;
+        }
+        let mix = |a: u8, b: u8| (f32::from(a) * (1. - t) + f32::from(b) * t) as u8;
+        // Render images are blue first.
+        image::Rgba([
+            mix(light[2], deep[2]),
+            mix(light[1], deep[1]),
+            mix(light[0], deep[0]),
+            255,
+        ])
+    })
+}
+
+fn cover_url(index: usize) -> String {
+    format!("https://fixtures.invalid/apple-{}.png", index % 6)
+}
+
+/// A library with pins, saved albums and followed artists, and a song with a
+/// cover playing.
+fn apple_library(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+    services::AppServices::image_cache(cx).update(cx, |cache, _| {
+        for index in 0..6 {
+            cache.seed_artist_fixture(
+                &cover_url(index),
+                Arc::new(gpui_kit::RenderImage::new([image::Frame::new(
+                    made_up_cover(index),
+                )])),
+            );
+        }
+    });
+    let names = [
+        "2026",
+        "Soft start",
+        "Late",
+        "Gym",
+        "Candy voltage",
+        "Morning radio",
+        "Quiet hours",
+        "Road trip",
+    ];
+    let playlists: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| model::Playlist {
+            provider: model::Provider::Spotify,
+            source_id: format!("apple-playlist-{index}"),
+            name: (*name).into(),
+            owner: if index % 3 == 2 {
+                "Sonder Ensemble"
+            } else {
+                "You"
+            }
+            .into(),
+            track_count: 12 + index as u32,
+            artwork_url: Some(cover_url(index)),
+        })
+        .collect();
+    let album = |index: usize, name: &str| model::Album {
+        provider: model::Provider::Spotify,
+        source_id: format!("apple-album-{index}"),
+        spotify_uri: None,
+        name: name.to_owned().into(),
+        artists: vec![model::ArtistRef {
+            name: "Lunar Arcade".into(),
+            source_id: Some("lunar".into()),
+            spotify_uri: None,
+        }],
+        release_date: Some("2026-03-01".into()),
+        artwork_url: Some(cover_url(index)),
+        track_count: Some(11),
+    };
+    let artists: Vec<_> = ["glaive", "Mika Vale", "Lunar Arcade", "Sonder Ensemble"]
+        .iter()
+        .enumerate()
+        .map(|(index, name)| model::Artist {
+            picture_url: None,
+            genres: Vec::new(),
+            provider: model::Provider::Spotify,
+            source_id: format!("apple-artist-{index}"),
+            spotify_uri: None,
+            name: (*name).into(),
+            artwork_url: Some(cover_url(index + 2)),
+        })
+        .collect();
+    let pins = vec![playlists[0].clone(), playlists[1].clone()];
+    let mut playing = track(0);
+    playing.title = "the prom".into();
+    playing.artist = "glaive".into();
+    playing.artwork_url = Some(cover_url(1));
+    let liked: Vec<_> = (0..14)
+        .map(|index| {
+            let mut track = track(index);
+            track.artwork_url = Some(cover_url(index));
+            track
+        })
+        .collect();
+    workspace.library.update(cx, |library, cx| {
+        library.handle_backend_event(
+            BackendEvent::LibraryLoaded {
+                generation: 0,
+                liked_tracks: liked.clone(),
+                playlists,
+            },
+            0,
+            cx,
+        );
+        library.handle_backend_event(
+            BackendEvent::LocalStateLoaded {
+                favorites: Vec::new(),
+                pinned_playlists: pins,
+                recently_played: liked[..6].to_vec(),
+            },
+            0,
+            cx,
+        );
+        library.handle_backend_event(
+            BackendEvent::PinnedAlbumsLoaded {
+                albums: vec![album(3, "Low gravity"), album(4, "Candy voltage")],
+            },
+            0,
+            cx,
+        );
+        library.fixture_collections(
+            vec![
+                album(1, "Night swim"),
+                album(2, "Orbit"),
+                album(5, "A record with a very long name that has to be cut short"),
+            ],
+            artists,
+            cx,
+        );
+    });
+    services::AppServices::player(cx).update(cx, |player, cx| {
+        player.handle_backend_event(
+            BackendEvent::PlaybackSnapshotLoaded {
+                current: playing.clone(),
+                next: (1..9).map(track).collect(),
+                position_ms: 72_000,
+            },
+            cx,
+        );
+    });
 }
 
 fn scenes() -> Vec<(&'static str, Scene)> {
@@ -397,7 +575,86 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         let (handle, workspace) = workspace(&mut cx, width, height);
         main_workspace = Some(workspace.clone());
         cx.update(|cx| {
+            if PREVIEW_STYLE.get() == Some(&ThemeStyle::Apple) {
+                workspace.update(cx, apple_library);
+            }
             workspace.update(cx, |workspace, cx| match scene {
+                Scene::Apple(scene) => match scene {
+                    AppleScene::Home | AppleScene::Account => workspace.navigate(Route::Home, cx),
+                    AppleScene::Liked => workspace.navigate(Route::LikedSongs, cx),
+                    AppleScene::Playlists => workspace.navigate(Route::Playlists, cx),
+                    AppleScene::Playlist | AppleScene::LongNames => {
+                        let name = if matches!(scene, AppleScene::LongNames) {
+                            "A playlist with an especially long title that has to stay within the page and the sidebar"
+                        } else {
+                            "Soft start"
+                        };
+                        let playlist = model::Playlist {
+                            provider: model::Provider::Spotify,
+                            source_id: "apple-playlist-1".into(),
+                            name: name.into(),
+                            owner: "You".into(),
+                            track_count: 15,
+                            artwork_url: Some(cover_url(0)),
+                        };
+                        workspace.load_playlist(playlist, cx);
+                        workspace.navigate(Route::Playlist, cx);
+                        while let Ok(command) = backend.commands.try_recv() {
+                            if let BackendCommand::LoadPlaylist { respond, .. } = command {
+                                let tracks = (0..15)
+                                    .map(|index| {
+                                        let mut track = track(index);
+                                        track.artwork_url = Some(cover_url(index));
+                                        if matches!(scene, AppleScene::LongNames) && index == 0 {
+                                            track.title = "A song title that goes on and on, well past what any row has room for (remastered)".into();
+                                        }
+                                        track
+                                    })
+                                    .collect();
+                                let _ = respond.send(Ok(model::PlaylistTrackPage {
+                                    source_offsets: vec![],
+                                    tracks,
+                                    next_offset: None,
+                                    total: 15,
+                                }));
+                            }
+                        }
+                    }
+                    AppleScene::Empty => {
+                        workspace.library.update(cx, |library, cx| {
+                            library.clear(cx);
+                            library.handle_backend_event(
+                                BackendEvent::LibraryLoaded {
+                                    generation: 0,
+                                    liked_tracks: Vec::new(),
+                                    playlists: Vec::new(),
+                                },
+                                0,
+                                cx,
+                            );
+                        });
+                        workspace.navigate(Route::Home, cx);
+                    }
+                    AppleScene::Rail => {
+                        workspace
+                            .sidebar
+                            .update(cx, |sidebar, cx| sidebar.set_collapsed(true, cx));
+                        workspace.navigate(Route::Home, cx);
+                    }
+                    AppleScene::Devices => {
+                        workspace.navigate(Route::Home, cx);
+                        workspace.player_bar.update(cx, |bar, cx| {
+                            bar.show_devices(
+                                vec![
+                                    "Speakers (Realtek High Definition Audio)".into(),
+                                    "Headphones (WH-1000XM5)".into(),
+                                ],
+                                cx,
+                            )
+                        });
+                    }
+                    _ => workspace.navigate(Route::Home, cx),
+                },
                 Scene::Artist | Scene::ArtistDiscography | Scene::ArtistShelves | Scene::ArtistAllReleases | Scene::ArtistPageLoading | Scene::ArtistPageFailure
                 | Scene::ArtistMenu
                 | Scene::ArtistPortrait
@@ -898,6 +1155,46 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
     cx.update_window(handle.into(), |_, window, _| window.activate_window())
         .expect("activate fixture window");
     settle(&mut cx, handle.into());
+    if let Scene::Apple(scene) = scene {
+        use crate::app::apple::library_model::{Chip, Choices};
+        let choices = Choices::default();
+        let view = match scene {
+            AppleScene::Albums => Some((
+                Choices {
+                    chip: Chip::Albums,
+                    ..choices
+                },
+                None,
+            )),
+            AppleScene::Artists => Some((
+                Choices {
+                    chip: Chip::Artists,
+                    ..choices
+                },
+                None,
+            )),
+            AppleScene::List => Some((
+                Choices {
+                    list: true,
+                    ..choices
+                },
+                None,
+            )),
+            AppleScene::Find => Some((choices, Some("zz"))),
+            _ => None,
+        };
+        if let (Some((choices, find)), Some(workspace)) = (view, &main_workspace) {
+            cx.update_window(handle.into(), |_, window, cx| {
+                workspace.update(cx, |workspace: &mut Workspace, cx| {
+                    workspace.sidebar.update(cx, |sidebar, cx| {
+                        sidebar.fixture_view(choices, find, window, cx)
+                    });
+                });
+            })
+            .expect("set the library's view");
+            settle(&mut cx, handle.into());
+        }
+    }
     // Requests a scene leaves unanswered, kept so their replies stay pending.
     let mut held_commands = Vec::new();
     match scene {
@@ -1484,7 +1781,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .unwrap();
             settle(&mut cx, handle.into());
         }
-        Scene::ArtistMenu => {
+        Scene::ArtistMenu | Scene::Apple(AppleScene::Account) => {
             cx.update_window(handle.into(), |_, window, cx| {
                 let position = window.find("account").bounds().center();
                 window.dispatch_event(
@@ -1512,7 +1809,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .expect("open artist account menu");
             settle(&mut cx, handle.into());
             cx.update_window(handle.into(), |_, window, _| {
-                assert!(window.find("account-settings").bounds().size.height > px(0.));
+                assert!(window.find("account-profile").bounds().size.height > px(0.));
             })
             .expect("artist menu is visible over backdrop");
         }
@@ -2036,6 +2333,12 @@ pub(crate) fn run() {
     let preview = [
         ("--y2k-preview", ThemeStyle::Y2k, "Y2K", "y2k-review"),
         ("--new-preview", ThemeStyle::New, "NEW", "new-review"),
+        (
+            "--apple-preview",
+            ThemeStyle::Apple,
+            "APPLE",
+            "apple-review",
+        ),
     ]
     .into_iter()
     .find(|(flag, ..)| std::env::args().any(|argument| argument == *flag));
@@ -2052,10 +2355,11 @@ pub(crate) fn run() {
             .collect();
         let zoom = list("ZOOM").map_or(0, |zoom| zoom.parse().expect("a percentage"));
         PREVIEW_ZOOM.store(zoom, Ordering::Relaxed);
-        // New draws Sonder's own window controls on Windows; the previews show
-        // them unless NEW_CONTROLS=0 asks for the macOS look.
+        // New and Apple draw Sonder's own window controls on Windows; the
+        // previews show them unless <PREFIX>_CONTROLS=0 asks for the macOS look.
         crate::app::title_bar::force(
-            style == ThemeStyle::New && list("CONTROLS").as_deref() != Some("0"),
+            matches!(style, ThemeStyle::New | ThemeStyle::Apple)
+                && list("CONTROLS").as_deref() != Some("0"),
         );
         let mut all = scenes();
         use crate::app::mini_player::Shape;
@@ -2064,6 +2368,25 @@ pub(crate) fn run() {
         all.push(("mini-strip", Scene::Mini(Shape::Strip)));
         all.push(("dial-long", Scene::DialLong));
         all.push(("dial-empty", Scene::DialEmpty));
+        if style == ThemeStyle::Apple {
+            for (name, scene) in [
+                ("apple-home", AppleScene::Home),
+                ("apple-liked", AppleScene::Liked),
+                ("apple-playlists", AppleScene::Playlists),
+                ("apple-playlist", AppleScene::Playlist),
+                ("apple-long-names", AppleScene::LongNames),
+                ("apple-albums", AppleScene::Albums),
+                ("apple-artists", AppleScene::Artists),
+                ("apple-list", AppleScene::List),
+                ("apple-find", AppleScene::Find),
+                ("apple-rail", AppleScene::Rail),
+                ("apple-empty", AppleScene::Empty),
+                ("apple-devices", AppleScene::Devices),
+                ("apple-account", AppleScene::Account),
+            ] {
+                all.push((name, Scene::Apple(scene)));
+            }
+        }
         for (name, scene) in all {
             if let Some(wanted) = &wanted
                 && !wanted.split(',').any(|wanted| wanted == name)

@@ -90,7 +90,8 @@ impl Workspace {
         };
         let (url, side) = match self.router.route() {
             _ if now_playing => (playing(), 49.),
-            Route::Artist => return None,
+            // Seen only when the artist has no picture to show.
+            Route::Artist => (self.artist.read(cx).portrait_url(), 49.),
             Route::Playlist => (
                 self.playlist
                     .read(cx)
@@ -162,7 +163,6 @@ impl Workspace {
             can_back: self.history.can_go_back(),
             can_forward: self.history.can_go_forward(),
             taken: sidebar + panel_width,
-            beside,
             over_photo: artist && self.artist.read(cx).has_picture(),
         };
         self.toolbar
@@ -173,6 +173,7 @@ impl Workspace {
             Route::WhatsNew => Some("What’s new"),
             _ => None,
         };
+        let pictured = artist && self.artist.read(cx).has_picture();
         let content = div().flex_1().min_h_0().overflow_hidden().map(|content| {
             if now_playing {
                 content.child(self.lyrics.clone())
@@ -189,8 +190,8 @@ impl Workspace {
             .flex_col()
             .bg(rgb(palette.surface))
             // Now playing is tinted from top to bottom, every other page only
-            // at its head.
-            .when_some(tint.filter(|_| !artist), |main, colour| {
+            // at its head. An artist's picture needs no tint.
+            .when_some(tint.filter(|_| !pictured), |main, colour| {
                 if now_playing {
                     let bottom = artist_art::mix(
                         palette.surface,

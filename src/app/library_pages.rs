@@ -31,6 +31,15 @@ impl LibrarySection {
         }
     }
 
+    fn tile(self) -> apple::library_model::Tile {
+        use apple::library_model::Tile;
+        match self {
+            Self::LikedSongs => Tile::Liked,
+            Self::Recent => Tile::Recent,
+            Self::LocalFiles => Tile::LocalFiles,
+        }
+    }
+
     fn title(self) -> &'static str {
         match self {
             Self::LikedSongs => "Liked Songs",
@@ -444,36 +453,45 @@ impl LibraryTracksPage {
         let search = (searching || !tracks.is_empty())
             .then(|| self.search_field(palette, window, cx))
             .flatten();
-        components::page_heading(palette, section.title(), detail).when(
-            section == LibrarySection::LocalFiles,
-            |heading| {
-                heading.child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_2()
-                        .children(search)
-                        .child(self.link_button(palette, cx))
-                        .children(self.link_layer(window, cx))
-                        .child(
-                            components::outlined_icon_button(
-                                palette,
-                                "local-files-folders",
-                                CadenceIcon::Folder,
-                                "Folders",
-                            )
-                            .test_support()
-                            .on_click(
-                                cx.listener(|_, _, _, cx| {
-                                    cx.emit(PageEvent::OpenLocalFilesSettings)
-                                }),
-                            ),
-                        ),
+        let actions = (section == LibrarySection::LocalFiles).then(|| {
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .children(search)
+                .child(self.link_button(palette, cx))
+                .children(self.link_layer(window, cx))
+                .child(
+                    components::outlined_icon_button(
+                        palette,
+                        "local-files-folders",
+                        CadenceIcon::Folder,
+                        "Folders",
+                    )
+                    .test_support()
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(PageEvent::OpenLocalFilesSettings)),
+                    ),
                 )
-            },
-        )
+        });
+        if palette.apple() {
+            let side = apple::page_header::cover_size(window, cx);
+            return apple::page_header::header(
+                palette,
+                apple::page_header::cover(sidebar::apple_look::tile_cover(
+                    section.tile(),
+                    side,
+                    apple::rems(8.),
+                )),
+                "Collection",
+                section.title().into(),
+                detail,
+                div().children(actions),
+            );
+        }
+        components::page_heading(palette, section.title(), detail).children(actions)
     }
 
     /// One item of the scrolling page: the heading, the column titles, a
@@ -485,8 +503,23 @@ impl LibraryTracksPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = appearance::Appearance::palette(cx);
-        let pad = Rems(2.).to_pixels(window.rem_size());
+        let pad = if palette.apple() {
+            apple::PAGE_SIDE
+        } else {
+            Rems(2.)
+        }
+        .to_pixels(window.rem_size());
+        // The other looks leave room for their scrollbar at the right.
+        let end = if palette.apple() { pad } else { pad + px(16.) };
         let songs = self.tracks.read(cx).track_count();
+        if index == 0 && palette.apple() {
+            return div()
+                .w_full()
+                .px(pad)
+                .pt(apple::PAGE_TOP)
+                .child(self.heading(window, cx))
+                .into_any_element();
+        }
         if index == 0 {
             return div()
                 .w_full()
@@ -501,7 +534,7 @@ impl LibraryTracksPage {
             return div()
                 .w_full()
                 .pl(pad)
-                .pr(pad + px(16.))
+                .pr(end)
                 .child(self.tracks.read(cx).column_titles(palette, window, cx))
                 .into_any_element();
         }
@@ -510,12 +543,7 @@ impl LibraryTracksPage {
             let row = self.tracks.update(cx, |list, cx| {
                 list.row(index - track_list::ROWS_BEFORE, compact, window, cx)
             });
-            return div()
-                .w_full()
-                .pl(pad)
-                .pr(pad + px(16.))
-                .child(row)
-                .into_any_element();
+            return div().w_full().pl(pad).pr(end).child(row).into_any_element();
         }
         div().w_full().h(pad).into_any_element()
     }
@@ -574,6 +602,9 @@ impl Render for LibraryTracksPage {
         if let Some(content) = content {
             return components::page(section.page_id())
                 .map(|page| components::title_inset(page, palette))
+                .when(palette.apple(), |page| {
+                    page.px(apple::PAGE_SIDE).pt(apple::PAGE_TOP)
+                })
                 .child(self.heading(window, cx))
                 .child(content)
                 .into_any_element();
@@ -582,7 +613,7 @@ impl Render for LibraryTracksPage {
         self.rows.sync(
             section.page_id(),
             songs + track_list::ROWS_BEFORE + track_list::ROWS_AFTER,
-            tokens::TRACK_ROW_HEIGHT.to_pixels(window.rem_size()),
+            apple::row_slot(palette).to_pixels(window.rem_size()),
             window,
         );
         div()
@@ -618,7 +649,7 @@ impl PlaylistsPage {
 }
 
 impl Render for PlaylistsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
         let (playlists, loaded, detail) = {
             let library = self.library.read(cx);
@@ -646,15 +677,32 @@ impl Render for PlaylistsPage {
             self.playlists.clone().into_any_element()
         };
 
+        let create = components::pill(palette, "playlists-create", "Create playlist", true)
+            .test_support()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::CreatePlaylist)));
+        let heading = if palette.apple() {
+            let side = apple::page_header::cover_size(window, cx);
+            apple::page_header::header(
+                palette,
+                apple::page_header::cover(apple::page_header::glyph_tile(
+                    CadenceIcon::Playlist,
+                    side,
+                )),
+                "Collection",
+                "Playlists".into(),
+                detail,
+                create,
+            )
+        } else {
+            components::page_heading(palette, "Playlists", detail).child(create)
+        };
+
         components::page("playlists-page")
             .map(|page| components::title_inset(page, palette))
-            .child(
-                components::page_heading(palette, "Playlists", detail).child(
-                    components::pill(palette, "playlists-create", "Create playlist", true)
-                        .test_support()
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::CreatePlaylist))),
-                ),
-            )
+            .when(palette.apple(), |page| {
+                page.px(apple::PAGE_SIDE).pt(apple::PAGE_TOP)
+            })
+            .child(heading)
             .child(content)
     }
 }

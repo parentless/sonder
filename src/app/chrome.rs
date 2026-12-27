@@ -3,6 +3,8 @@ use gpui_kit::TestSupportExt as _;
 
 pub(super) mod apple_row;
 
+const SEARCH_PROMPT: &str = "Search Spotify";
+
 /// What the toolbar asks the workspace to do.
 pub(super) enum ToolbarEvent {
     QueryChanged(String),
@@ -198,6 +200,8 @@ pub(super) struct Toolbar {
     player: Entity<player::Player>,
     /// What Apple's row was last told about the window.
     apple: apple_row::AppleRow,
+    /// The search field's prompt is Apple's.
+    apple_prompt: bool,
     route: Route,
     /// Where the back button goes, when the current route has one.
     back_target: Option<Route>,
@@ -211,7 +215,7 @@ impl EventEmitter<ToolbarEvent> for Toolbar {}
 
 impl Toolbar {
     pub(super) fn new(backend: BackendHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search Spotify"));
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PROMPT));
         let search_subscription = cx.subscribe_in(
             &search_input,
             window,
@@ -267,6 +271,7 @@ impl Toolbar {
             session: services::AppServices::session(cx),
             player: services::AppServices::player(cx),
             apple: apple_row::AppleRow::default(),
+            apple_prompt: false,
             route: Route::LikedSongs,
             back_target: None,
             error: None,
@@ -1032,7 +1037,9 @@ impl Toolbar {
                     .focus_bordered(false)
                     .flex_1()
                     .min_w_0()
-                    .h_full(),
+                    .h_full()
+                    // The row's own gap already stands off the icon.
+                    .when(palette.apple(), |input| input.px_0()),
             )
             .when(hint, |field| {
                 field.child(
@@ -1343,6 +1350,18 @@ impl Render for Toolbar {
             )
             .value() as f32;
         let menu_progress = menu_progress.clamp(0., 1.);
+        // Apple's search asks its own question. Set when the look changes, so
+        // switching themes switches it back.
+        if self.apple_prompt != palette.apple() {
+            self.apple_prompt = palette.apple();
+            let prompt = if self.apple_prompt {
+                "What do you want to play?"
+            } else {
+                SEARCH_PROMPT
+            };
+            self.search_input
+                .update(cx, |input, cx| input.set_placeholder(prompt, window, cx));
+        }
         if palette.apple() {
             return self.apple_row(palette, menu_progress, window, cx);
         }

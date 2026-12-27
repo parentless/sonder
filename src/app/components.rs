@@ -95,7 +95,7 @@ pub(super) fn cover_wash(palette: CadencePalette, colour: u32, cx: &App) -> AnyE
 /// How much of the top of a page the toolbar floats over, on the pages that
 /// colour their top. New keeps the toolbar in its frame, so nothing does.
 pub(super) fn toolbar_overlap(palette: CadencePalette) -> Rems {
-    if palette.new_look() {
+    if palette.new_look() || palette.apple() {
         Rems(0.)
     } else {
         tokens::TOOLBAR_HEIGHT
@@ -107,7 +107,7 @@ pub(super) fn toolbar_overlap(palette: CadencePalette) -> Rems {
 /// the cover's wash shows. `scrolled` is how far the page has moved.
 pub(super) fn toolbar_scrim(palette: CadencePalette, scrolled: Pixels, window: &Window) -> Div {
     // With the toolbar off the page there is nothing to cover.
-    let amount = if palette.new_look() {
+    let amount = if palette.new_look() || palette.apple() {
         0.
     } else {
         (f32::from(scrolled) / f32::from(window.rem_size() * 6.)).clamp(0., 1.)
@@ -480,13 +480,18 @@ pub(super) fn menu_item(
 
 /// The round Play button an album or playlist page opens with.
 pub(super) fn play_circle(palette: CadencePalette, id: impl Into<ElementId>) -> Stateful<Div> {
+    let (side, glyph) = if palette.apple() {
+        (apple::rems(46.), apple::rems(19.))
+    } else {
+        (Rems(3.), Rems(1.25))
+    };
     let circle = filled_button(palette, id)
-        .size_12()
+        .size(side)
         .flex_none()
         .rounded_full();
     accent_surface(circle, palette, |style| style.bg(rgb(palette.accent_hover))).child(icon(
         CadenceIcon::Play,
-        Rems(1.25),
+        glyph,
         palette.on_fill(palette.surface),
     ))
 }
@@ -584,6 +589,20 @@ pub(super) fn more_button(
     id: impl Into<ElementId>,
     open: bool,
 ) -> Stateful<Div> {
+    // Apple's is a flat glyph beside Play.
+    if palette.apple() {
+        return row_button(palette, id)
+            .size(apple::rems(34.))
+            .flex_none()
+            .rounded_full()
+            .when(open, |button| button.bg(apple::veil(palette)))
+            .hover(|style| style.bg(apple::veil(palette)))
+            .child(icon(
+                CadenceIcon::More,
+                apple::rems(19.),
+                apple::icon_ink(palette),
+            ));
+    }
     let circle = filled_button(palette, id)
         .size_12()
         .flex_none()
@@ -1450,6 +1469,13 @@ pub(super) fn row_stripe(palette: CadencePalette) -> gpui_kit::Rgba {
 /// wash of light on a dark page, or of shade on a light one, so the colour of
 /// the page and a cover's wash show through instead of a flat grey patch.
 pub(super) fn row_glass(palette: CadencePalette, selected: bool) -> gpui_kit::Rgba {
+    if palette.apple() {
+        return if selected {
+            apple::veil_strong(palette)
+        } else {
+            apple::veil(palette)
+        };
+    }
     if palette.new_look() {
         return if selected {
             new_look::veil_strong(palette)

@@ -7,6 +7,7 @@ use super::*;
 
 pub(in crate::app) mod history;
 pub(in crate::app) mod library_model;
+pub(in crate::app) mod page_header;
 
 // --- Sizes, in the mockup's pixels at 100% zoom ------------------------------
 
@@ -31,6 +32,15 @@ pub(super) const PAGE_SIDE: Rems = Rems(21. / 16.);
 pub(super) const PAGE_TOP: Rems = Rems(14. / 16.);
 /// A song row on a page.
 pub(super) const TRACK_ROW_HEIGHT: Rems = Rems(3.);
+
+/// How tall one song's place in a list is, for estimating a long list.
+pub(super) fn row_slot(palette: CadencePalette) -> Rems {
+    if palette.style == ThemeStyle::Apple {
+        TRACK_ROW_HEIGHT
+    } else {
+        tokens::TRACK_ROW_HEIGHT
+    }
+}
 /// How far down the page the header's tint reaches.
 const TINT_HEIGHT: Rems = Rems(300. / 16.);
 /// The least a page may be left with beside a panel; with less the panel
