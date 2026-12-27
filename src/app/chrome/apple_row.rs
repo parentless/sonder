@@ -22,6 +22,24 @@ const SEARCH_WIDTH: Rems = Rems(387. / 16.);
 /// A window button's width in this row.
 const WINDOW_BUTTON: Rems = Rems(2.5);
 
+/// The narrowest row, in interface units, that fits the whole question.
+const QUESTION_ROOM: f32 = 37.;
+
+/// The width the row gets, in interface units.
+fn row_room(row: AppleRow, window: &Window) -> f32 {
+    let rem = window.rem_size();
+    (window.viewport_size().width - row.taken.to_pixels(rem)) / rem
+}
+
+/// What the empty search field says.
+pub(super) fn search_prompt(row: AppleRow, window: &Window) -> &'static str {
+    if row_room(row, window) < QUESTION_ROOM {
+        "Search"
+    } else {
+        "What do you want to play?"
+    }
+}
+
 /// The room the window's own buttons take at the right of the window.
 pub(in crate::app) fn window_buttons_width() -> Rems {
     WINDOW_BUTTON * 3.
@@ -100,8 +118,7 @@ impl Toolbar {
         } else {
             apple::icon_ink(palette)
         };
-        let rem = window.rem_size();
-        let room = (window.viewport_size().width - state.taken.to_pixels(rem)) / rem;
+        let room = row_room(state, window);
         let arrow = |id: &'static str,
                      label: &'static str,
                      glyph,

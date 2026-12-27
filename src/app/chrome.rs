@@ -201,7 +201,7 @@ pub(super) struct Toolbar {
     /// What Apple's row was last told about the window.
     apple: apple_row::AppleRow,
     /// The search field's prompt is Apple's.
-    apple_prompt: bool,
+    search_prompt: &'static str,
     route: Route,
     /// Where the back button goes, when the current route has one.
     back_target: Option<Route>,
@@ -271,7 +271,7 @@ impl Toolbar {
             session: services::AppServices::session(cx),
             player: services::AppServices::player(cx),
             apple: apple_row::AppleRow::default(),
-            apple_prompt: false,
+            search_prompt: SEARCH_PROMPT,
             route: Route::LikedSongs,
             back_target: None,
             error: None,
@@ -1350,15 +1350,16 @@ impl Render for Toolbar {
             )
             .value() as f32;
         let menu_progress = menu_progress.clamp(0., 1.);
-        // Apple's search asks its own question. Set when the look changes, so
-        // switching themes switches it back.
-        if self.apple_prompt != palette.apple() {
-            self.apple_prompt = palette.apple();
-            let prompt = if self.apple_prompt {
-                "What do you want to play?"
-            } else {
-                SEARCH_PROMPT
-            };
+        // Apple's search asks its own question, in one word when the field is
+        // too narrow for it. Only written when it changes, so switching themes
+        // switches it back.
+        let prompt = if palette.apple() {
+            apple_row::search_prompt(self.apple, window)
+        } else {
+            SEARCH_PROMPT
+        };
+        if self.search_prompt != prompt {
+            self.search_prompt = prompt;
             self.search_input
                 .update(cx, |input, cx| input.set_placeholder(prompt, window, cx));
         }

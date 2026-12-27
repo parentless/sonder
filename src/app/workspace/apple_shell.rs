@@ -72,6 +72,18 @@ impl Workspace {
 
     /// The cover the top of the page takes its colour from: the playlist's or
     /// album's own, else the playing song's. The artist's page has its picture.
+    /// Whether Apple's row has an artist's picture behind it right now.
+    pub(in crate::app) fn apple_on_photo(&self, cx: &App) -> bool {
+        let bar = self.player_bar.read(cx);
+        let now_playing = bar.lyrics_open()
+            && (bar.now_playing_view()
+                || services::AppServices::preferences(cx).lyrics_view == LyricsView::Page);
+        self.router.route() == Route::Artist
+            && !now_playing
+            && self.artist.read(cx).has_picture()
+            && self.artist.read(cx).header_motion.read(cx).docked() < 0.5
+    }
+
     fn apple_tint(
         &self,
         palette: CadencePalette,
@@ -173,7 +185,8 @@ impl Workspace {
             Route::WhatsNew => Some("What’s new"),
             _ => None,
         };
-        let pictured = artist && self.artist.read(cx).has_picture();
+        let pictured = row_state.over_photo;
+        self.apple_photo_ink = self.apple_on_photo(cx);
         let content = div().flex_1().min_h_0().overflow_hidden().map(|content| {
             if now_playing {
                 content.child(self.lyrics.clone())

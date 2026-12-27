@@ -2383,11 +2383,7 @@ impl Settings {
             .p_3()
             .rounded_2xl()
             .border_2()
-            .border_color(rgb(if selected {
-                mark
-            } else {
-                palette.border
-            }))
+            .border_color(rgb(if selected { mark } else { palette.border }))
             .aria_selected(selected)
             .child(y2k::sample(
                 appearance::palette_for(style, palette.dark),

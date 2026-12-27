@@ -9181,3 +9181,202 @@ fn a_small_zoomed_window_keeps_its_top_row_clear_of_the_window_controls() {
     clear(&mut fixture, "scrolled artist");
     crate::app::title_bar::force(false);
 }
+
+// --- Apple ----------------------------------------------------------------
+
+/// A window in the Apple look, `width` wide, with a small library loaded.
+fn apple_fixture(width: f32) -> Fixture {
+    let mut fixture = Fixture::at_width(width);
+    fixture.update(|window, cx| appearance::Appearance::set_style(ThemeStyle::Apple, window, cx));
+    load_small_library(&mut fixture);
+    fixture
+}
+
+fn load_small_library(fixture: &mut Fixture) {
+    fixture.update(|_, cx| {
+        services::AppServices::library(cx).update(cx, |library, cx| {
+            library.handle_backend_event(
+                BackendEvent::LibraryLoaded {
+                    generation: 0,
+                    liked_tracks: (0..3).map(track).collect(),
+                    playlists: vec![],
+                },
+                0,
+                cx,
+            );
+        });
+    });
+    fixture.update(|_, _| {});
+}
+
+/// The requests for Apple's two extra lists that were sent since last asked,
+/// albums and artists.
+fn collection_requests(
+    fixture: &mut Fixture,
+) -> (
+    Vec<crate::backend::Reply<model::SavedAlbumPage>>,
+    Vec<crate::backend::Reply<model::FollowedArtistPage>>,
+) {
+    let (mut albums, mut artists) = (Vec::new(), Vec::new());
+    while let Ok(command) = fixture.backend.commands.try_recv() {
+        match command {
+            BackendCommand::LoadSavedAlbums { respond, .. } => albums.push(respond),
+            BackendCommand::LoadFollowedArtists { respond, .. } => artists.push(respond),
+            _ => {}
+        }
+    }
+    (albums, artists)
+}
+
+#[test]
+fn the_other_themes_never_ask_for_saved_albums_or_followed_artists() {
+    for style in [ThemeStyle::Classic, ThemeStyle::New, ThemeStyle::Y2k] {
+        let mut fixture = Fixture::at_width(1280.);
+        fixture.update(|window, cx| appearance::Appearance::set_style(style, window, cx));
+        load_small_library(&mut fixture);
+        let (albums, artists) = collection_requests(&mut fixture);
+        assert!(albums.is_empty() && artists.is_empty(), "{style:?}");
+    }
+}
+
+#[test]
+fn apple_asks_for_a_list_once_and_only_when_its_chip_is_chosen() {
+    let mut fixture = apple_fixture(1280.);
+    let (albums, artists) = collection_requests(&mut fixture);
+    assert!(
+        albums.is_empty() && artists.is_empty(),
+        "Playlists asks for neither"
+    );
+
+    fixture.update(|window, cx| window.click("apple-chip-albums", cx));
+    let (albums, artists) = collection_requests(&mut fixture);
+    assert_eq!((albums.len(), artists.len()), (1, 0));
+    // Away and back while the answer is still on its way asks for nothing.
+    fixture.update(|window, cx| window.click("apple-chip-playlists", cx));
+    fixture.update(|window, cx| window.click("apple-chip-albums", cx));
+    let (again, _) = collection_requests(&mut fixture);
+    assert!(again.is_empty());
+
+    fixture.update(|window, cx| window.click("apple-chip-artists", cx));
+    let (albums, artists) = collection_requests(&mut fixture);
+    assert_eq!((albums.len(), artists.len()), (0, 1));
+}
+
+#[test]
+fn a_saved_album_answer_after_sign_out_does_not_reach_the_next_account() {
+    let mut fixture = apple_fixture(1280.);
+    fixture.update(|window, cx| window.click("apple-chip-albums", cx));
+    let respond = collection_requests(&mut fixture)
+        .0
+        .pop()
+        .expect("saved albums request");
+    fixture.update(|_, cx| {
+        services::AppServices::library(cx).update(cx, |library, cx| library.clear(cx));
+    });
+    // The account that asked is gone, so nothing is listening any more.
+    let late = respond.send(Ok(model::SavedAlbumPage {
+        albums: super::gallery_results().albums,
+        next_offset: None,
+        permission_missing: false,
+    }));
+    fixture.update(|_, _| {});
+    fixture.update(|_, cx| {
+        let library = services::AppServices::library(cx);
+        assert!(
+            library.read(cx).saved_albums().items().is_empty(),
+            "{late:?}"
+        );
+    });
+}
+
+#[test]
+fn apple_remembers_the_chip_and_the_grid_or_list_choice() {
+    let mut fixture = apple_fixture(1280.);
+    let saved =
+        |fixture: &mut Fixture| fixture.update(|_, cx| services::AppServices::apple_library(cx));
+    let before = saved(&mut fixture);
+    fixture.update(|window, cx| window.click("apple-chip-albums", cx));
+    let albums = saved(&mut fixture);
+    assert_ne!(albums, before);
+    fixture.update(|window, cx| window.click("apple-library-layout", cx));
+    assert_ne!(saved(&mut fixture), albums);
+}
+
+#[test]
+fn apple_output_menu_opens_from_the_bar_and_escape_closes_it() {
+    let mut fixture = apple_fixture(1280.);
+    fixture.update(|window, _| assert!(window.try_find("output-menu").is_none()));
+    fixture.update(|window, cx| window.click("output-toggle", cx));
+    fixture.update(|window, _| assert!(window.find("output-menu").visible()));
+    fixture.update(|window, cx| window.press("escape", cx));
+    fixture.update(|window, _| assert!(window.try_find("output-menu").is_none()));
+}
+
+#[test]
+fn apple_stands_the_queue_beside_a_wide_page_and_over_a_narrow_one() {
+    for (width, beside) in [(1280., true), (900., false)] {
+        let mut fixture = apple_fixture(width);
+        open_new_artist(&mut fixture, "beside", 3, None);
+        let alone = fixture.update(|window, _| window.find("artist-page").bounds());
+        fixture.update(|window, cx| window.click("queue-toggle", cx));
+        fixture.update(|window, _| {
+            let queue = window.find("queue-drawer").bounds();
+            let page = window.find("artist-page").bounds();
+            if beside {
+                assert!(page.right() <= queue.left(), "{width}: the page is covered");
+                assert!(page.size.width < alone.size.width);
+            } else {
+                assert!(page.right() > queue.left(), "{width}: there is no room");
+                assert_eq!(page.size.width, alone.size.width);
+            }
+            assert!(queue.right() <= window.viewport_size().width);
+        });
+    }
+}
+
+#[test]
+fn apple_draws_window_controls_and_leaves_the_empty_row_to_windows() {
+    crate::app::title_bar::force(true);
+    for width in [720., 1280.] {
+        let mut fixture = apple_fixture(width);
+        fixture.update(|window, _| {
+            let close = window.find("window-close").bounds();
+            assert_eq!(close.right(), window.viewport_size().width);
+            assert_eq!(close.top(), px(0.));
+            let account = window.find("account").bounds();
+            assert!(account.right() < window.find("window-minimize").bounds().left());
+            assert!(window.find("search-field").bounds().right() < account.left());
+            assert!(window.find("window-drag").visible());
+        });
+        fixture.update(|window, cx| {
+            let search = window.find("search-field").bounds();
+            let position = gpui_kit::point(search.center().x, search.top() - px(3.));
+            let down = gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position,
+                click_count: 1,
+                ..Default::default()
+            });
+            assert!(window.dispatch_event(down, cx).propagate, "{width}");
+        });
+    }
+    crate::app::title_bar::force(false);
+}
+
+#[test]
+fn apple_row_turns_solid_only_once_the_artists_name_has_left() {
+    let mut fixture = apple_fixture(1280.);
+    open_new_artist(&mut fixture, "dock", 10, None);
+    let workspace = fixture.workspace.clone().expect("workspace fixture");
+    let docked = |fixture: &mut Fixture| {
+        fixture.update(|_, cx| {
+            let artist = workspace.upgrade().unwrap().read(cx).artist.clone();
+            artist.read(cx).header_motion.read(cx).docked()
+        })
+    };
+    // A small scroll leaves the name in view: nothing is half drawn.
+    wheel(&mut fixture, -40.);
+    assert_eq!(docked(&mut fixture), 0.);
+    wheel(&mut fixture, -900.);
+    assert_eq!(docked(&mut fixture), 1.);
+}

@@ -119,7 +119,12 @@ enum Control {
 
 /// The three controls in the window's top right corner. Each cell reaches the
 /// top edge, and Close the right edge, so the corner closes the window.
-pub(super) fn controls(palette: CadencePalette, inset: Rems, window: &Window) -> impl IntoElement {
+pub(super) fn controls(
+    palette: CadencePalette,
+    ink: u32,
+    inset: Rems,
+    window: &Window,
+) -> impl IntoElement {
     let maximized = window.is_maximized();
     let active = window.is_window_active();
     let cell = |control: Control| {
@@ -193,7 +198,7 @@ pub(super) fn controls(palette: CadencePalette, inset: Rems, window: &Window) ->
                     .items_center()
                     .justify_center()
                     .rounded(Rems(0.625))
-                    .text_color(rgb(palette.text_primary))
+                    .text_color(rgb(ink))
                     .opacity(if active { 1. } else { 0.4 })
                     .group_hover(id, move |style| {
                         let style = style.bg(fill).opacity(1.);

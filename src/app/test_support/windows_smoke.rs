@@ -349,6 +349,38 @@ impl Target {
         self.expect_at("bottom edge", bottom, HTBOTTOM);
     }
 
+    /// Apple's taller row: its own doors, and the empty room around them.
+    fn apple_hit_tests(&self, cx: &mut AsyncApp) {
+        for (id, code) in [
+            ("window-minimize", HTMINBUTTON),
+            ("window-maximize", HTMAXBUTTON),
+            ("window-close", HTCLOSE),
+            ("detail-back", HTCLIENT),
+            ("history-forward", HTCLIENT),
+            ("search-field", HTCLIENT),
+            ("mini-player-toggle", HTCLIENT),
+            ("settings", HTCLIENT),
+            ("account", HTCLIENT),
+            ("nav-home", HTCLIENT),
+        ] {
+            self.expect_element(cx, id, code);
+        }
+        let search = self.bounds(cx, "search-field");
+        let above_search = self.screen_point(cx, search.center().x, search.top() - px(3.));
+        self.expect_at("Apple: empty row above search", above_search, HTCAPTION);
+        let mini = self.bounds(cx, "mini-player-toggle");
+        let gap = self.screen_point(cx, (search.right() + mini.left()) / 2., search.center().y);
+        self.expect_at("Apple: empty row beside search", gap, HTCAPTION);
+        let brand = self.screen_point(cx, px(60.), px(14.));
+        self.expect_at("Apple: sidebar brand", brand, HTCAPTION);
+        let client = client_rect(self.hwnd);
+        let corner = POINT {
+            x: client.right - 1,
+            y: client.top,
+        };
+        self.expect_at("Apple: top right corner", corner, HTTOPRIGHT);
+    }
+
     fn shot(&self, name: &str) {
         let path = self.shots.join(format!("{name}.png"));
         if grab(self.hwnd).is_some_and(|image| image.save(&path).is_ok()) {
@@ -623,6 +655,21 @@ async fn script(target: Target, mut probe: super::BackendProbe, cx: &mut AsyncAp
         format!("window top {}, client top {}", window.top, client.top),
     );
     target.expect_element(cx, "window-maximize", HTMAXBUTTON);
+
+    // Apple draws the same buttons over its own row, switched to in place.
+    let outer = window_rect(hwnd);
+    target.set_style(cx, ThemeStyle::Apple);
+    Target::wait(cx).await;
+    let (window, client) = (window_rect(hwnd), client_rect(hwnd));
+    check(
+        "Apple keeps the system title bar hidden",
+        client.top == window.top && show_rect(window) == show_rect(outer),
+        format!("window top {}, client top {}", window.top, client.top),
+    );
+    target.shot("apple-window");
+    target.apple_hit_tests(cx);
+    target.set_style(cx, ThemeStyle::New);
+    Target::wait(cx).await;
 
     artist_photo_join(&target, &mut probe, cx).await;
 

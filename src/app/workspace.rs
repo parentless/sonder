@@ -59,6 +59,8 @@ pub(super) struct Workspace {
     /// The delete-playlist confirmation, while it is open, and its count.
     pub(super) delete_playlist: Option<DeletePlaylistOpen>,
     pub(super) delete_playlist_opened: u32,
+    /// Whether Apple's row lies over a picture, as last drawn.
+    pub(super) apple_photo_ink: bool,
     wheel_scroll: Rc<std::cell::RefCell<smooth_scroll::WheelScroll>>,
     wheel_route: Option<Route>,
     _subscriptions: Vec<Subscription>,
@@ -361,6 +363,15 @@ impl Workspace {
         );
         let toolbar = cx.new(|cx| chrome::Toolbar::new(backend.clone(), window, cx));
         let artist_header = artist.read(cx).header_motion.clone();
+        // Apple's window buttons turn with the row, when the artist's name
+        // goes under it. Nothing else here follows the header.
+        subscriptions.push(cx.observe(&artist_header, |this, _, cx| {
+            if appearance::Appearance::palette(cx).apple()
+                && this.apple_on_photo(cx) != this.apple_photo_ink
+            {
+                cx.notify();
+            }
+        }));
         toolbar.update(cx, |toolbar, cx| {
             toolbar.follow_artist_header(artist_header, cx)
         });
@@ -502,6 +513,7 @@ impl Workspace {
             create_playlist_opened: 0,
             delete_playlist: None,
             delete_playlist_opened: 0,
+            apple_photo_ink: false,
             last_error: None,
             action_notice: None,
             radio_request_id: 0,
@@ -1075,7 +1087,15 @@ impl Render for Workspace {
                 } else {
                     Rems(0.)
                 };
-                root.child(deferred(title_bar::controls(palette, inset, window)).with_priority(10))
+                // White over an artist's picture, like the rest of Apple's row.
+                let ink = if palette.apple() && self.apple_photo_ink {
+                    0xFFFFFF
+                } else {
+                    palette.text_primary
+                };
+                root.child(
+                    deferred(title_bar::controls(palette, ink, inset, window)).with_priority(10),
+                )
             })
             .into_any_element()
     }

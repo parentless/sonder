@@ -1004,13 +1004,7 @@ impl Render for LyricsPane {
                         .child("Lyrics")
                         .child(close),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .px(apple::rems(16.))
-                        .child(body),
-                )
+                .child(div().flex_1().min_h_0().px(apple::rems(16.)).child(body))
                 .into_any_element();
         }
         let header = div()
@@ -1109,7 +1103,7 @@ impl Render for LyricsPane {
                                     .text_size(tokens::BODY_TEXT)
                                     .text_color(rgb(palette.text_muted))
                                     .child(if palette.apple() {
-                                        SharedString::from(track.artist.clone())
+                                        track.artist.clone()
                                     } else {
                                         SharedString::from(format!(
                                             "{} · {}",

@@ -994,7 +994,8 @@ impl ArtistPage {
                 // A weak page avoids a ListState -> handler -> ListState cycle.
                 cx.defer(move |cx| {
                     let _ = page.update(cx, |page, cx| {
-                        if appearance::Appearance::palette(cx).new_look() {
+                        let look = appearance::Appearance::palette(cx);
+                        if look.new_look() || look.apple() {
                             page.update_dock(rem, cx);
                             return;
                         }
@@ -3836,6 +3837,9 @@ impl Render for ArtistPage {
                 .flex_col()
                 .bg(rgb(palette.surface))
                 .text_color(rgb(palette.text))
+                // Apple's row lies over the artist page for its picture's
+                // sake; the list of releases starts under it.
+                .when(palette.apple(), |d| d.pt(apple::TOP_ROW_HEIGHT))
                 .child(self.all_header(cx))
                 .child(list)
                 .child(components::scrollbar(&self.all_state))

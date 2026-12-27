@@ -125,7 +125,8 @@ impl ArtistPage {
     /// Whether the picture is in and drawn, so what lies over it is over a
     /// photo and not the page.
     pub(in crate::app) fn has_picture(&self) -> bool {
-        self.hero.ready_at.is_some()
+        // "Show all" has no picture behind the row.
+        self.hero.ready_at.is_some() && !self.releases.show_all
     }
 
     /// The artist's small square photo, for its colour.

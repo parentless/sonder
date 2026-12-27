@@ -195,6 +195,9 @@ enum AppleScene {
     Empty,
     Devices,
     Account,
+    DeletePlaylist,
+    /// Now playing for a song nobody has written the words of.
+    Silent,
 }
 
 /// A made-up cover: two colours and a round shape, picture number `index`.
@@ -580,7 +583,25 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             }
             workspace.update(cx, |workspace, cx| match scene {
                 Scene::Apple(scene) => match scene {
-                    AppleScene::Home | AppleScene::Account => workspace.navigate(Route::Home, cx),
+                    AppleScene::Home
+                    | AppleScene::Account
+                    | AppleScene::DeletePlaylist => workspace.navigate(Route::Home, cx),
+                    AppleScene::Silent => {
+                        services::AppServices::player(cx).update(cx, |player, cx| {
+                            player.handle_backend_event(
+                                BackendEvent::PlaybackSnapshotLoaded {
+                                    current: track(0),
+                                    next: vec![track(1)],
+                                    position_ms: 72_000,
+                                },
+                                cx,
+                            );
+                        });
+                        workspace
+                            .player_bar
+                            .update(cx, |bar, cx| bar.show_now_playing(cx));
+                        cx.notify();
+                    }
                     AppleScene::Liked => workspace.navigate(Route::LikedSongs, cx),
                     AppleScene::Playlists => workspace.navigate(Route::Playlists, cx),
                     AppleScene::Playlist | AppleScene::LongNames => {
@@ -1625,9 +1646,17 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .unwrap();
             settle(&mut cx, handle.into());
         }
-        Scene::SidebarPlaylistMenu | Scene::DeletePlaylistDialog => {
+        Scene::SidebarPlaylistMenu
+        | Scene::DeletePlaylistDialog
+        | Scene::Apple(AppleScene::DeletePlaylist) => {
             cx.update_window(handle.into(), |_, window, cx| {
-                let position = window.find(("sidebar-playlist", 1usize)).bounds().center();
+                // The first entry in Apple's library is a pinned playlist.
+                let row = if matches!(scene, Scene::Apple(_)) {
+                    ("apple-library-entry", 0usize)
+                } else {
+                    ("sidebar-playlist", 1usize)
+                };
+                let position = window.find(row).bounds().center();
                 window.dispatch_event(
                     MouseDownEvent {
                         button: MouseButton::Right,
@@ -1642,7 +1671,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             })
             .unwrap();
             settle(&mut cx, handle.into());
-            if matches!(scene, Scene::DeletePlaylistDialog) {
+            if !matches!(scene, Scene::SidebarPlaylistMenu) {
                 cx.update_window(handle.into(), |_, window, cx| {
                     window.click("sidebar-playlist-delete", cx)
                 })
@@ -1905,7 +1934,8 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         | Scene::LyricsAhead
         | Scene::LyricsBehind
         | Scene::LyricsBar
-        | Scene::NowPlayingAhead => {
+        | Scene::NowPlayingAhead
+        | Scene::Apple(AppleScene::Silent) => {
             // Invented words, timed so the song's 1:12 falls on the middle line.
             let lyrics = crate::lyrics::parse_synced(
                 "[00:20.00]Harbour lights are low tonight\n[00:26.00]The tide keeps count of what we lost\n[00:50.00]Paper boats on silver water\n[00:56.00]Drifting where the shoreline crossed\n[01:02.00]Hold the line, don't let it fray\n[01:08.00]Morning finds us on the sand\n[01:14.00]Salt and glass and slow return\n[01:20.00]Every wave a steady hand\n[01:26.00]We were never really lost\n[01:32.00]Only turning toward the sea\n[01:38.00]Sing it back and let it show",
@@ -1914,7 +1944,12 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             while let Ok(command) = backend.commands.try_recv() {
                 match command {
                     BackendCommand::LoadLyrics { respond, .. } => {
-                        respond.send(Ok(lyrics.clone())).unwrap();
+                        let words = if matches!(scene, Scene::Apple(_)) {
+                            crate::lyrics::parse_synced("")
+                        } else {
+                            lyrics.clone()
+                        };
+                        respond.send(Ok(words)).unwrap();
                         answered = true;
                     }
                     other => held_commands.push(other),
@@ -2383,6 +2418,8 @@ pub(crate) fn run() {
                 ("apple-empty", AppleScene::Empty),
                 ("apple-devices", AppleScene::Devices),
                 ("apple-account", AppleScene::Account),
+                ("apple-delete", AppleScene::DeletePlaylist),
+                ("apple-now-silent", AppleScene::Silent),
             ] {
                 all.push((name, Scene::Apple(scene)));
             }
