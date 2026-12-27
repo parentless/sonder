@@ -31,6 +31,12 @@ const NOW_PLAYING_COVER: tokens::ArtworkSize = tokens::ArtworkSize {
     radius: Rems(1.),
 };
 const NOW_PLAYING_MIN_WIDTH: f32 = 62.;
+/// Apple's cover is smaller, and fits beside the words in less.
+const APPLE_COVER: tokens::ArtworkSize = tokens::ArtworkSize {
+    size: Rems(330. / 16.),
+    radius: Rems(0.5),
+};
+const APPLE_MIN_WIDTH: f32 = 46.;
 /// Where the current line sits, as a share of the height.
 const CURRENT_AT: f32 = 0.34;
 /// How far (in pixels) the column may sit from where it last placed itself
@@ -214,6 +220,16 @@ impl Scale {
         current: Rems(2.75),
         near: Rems(2.),
         padding: Rems(0.5),
+    };
+    const APPLE_PANEL: Self = Self {
+        current: Rems(18. / 16.),
+        near: Rems(17. / 16.),
+        padding: Rems(6. / 16.),
+    };
+    const APPLE_PAGE: Self = Self {
+        current: Rems(27. / 16.),
+        near: Rems(24. / 16.),
+        padding: Rems(7. / 16.),
     };
 }
 
@@ -533,10 +549,15 @@ impl LyricsPane {
             .font_weight(gpui_kit::FontWeight::BOLD)
             .line_height(relative(1.2))
             .text_size(size)
-            // Y2K sets the line being sung in its accent.
+            // Y2K sets the line being sung in its accent; Apple keeps it in
+            // the titles' colour.
             .text_color(rgb(
                 if synced && size.0 > (scale.current.0 + scale.near.0) / 2. {
-                    palette.marked(palette.text_primary)
+                    if palette.apple() {
+                        palette.text_primary
+                    } else {
+                        palette.marked(palette.text_primary)
+                    }
                 } else {
                     palette.text_primary
                 },
@@ -920,7 +941,12 @@ impl Render for LyricsPane {
         }
 
         let page = self.view == LyricsView::Page;
-        let scale = if page { Scale::PAGE } else { Scale::PANEL };
+        let scale = match (palette.apple(), page) {
+            (false, true) => Scale::PAGE,
+            (false, false) => Scale::PANEL,
+            (true, true) => Scale::APPLE_PAGE,
+            (true, false) => Scale::APPLE_PANEL,
+        };
         // The panel arriving: fade in while sliding in from the right edge.
         // Leaving runs the same way backwards.
         let since_open = self
@@ -953,12 +979,49 @@ impl Render for LyricsPane {
         let close = components::icon_button(palette, "close-lyrics", CadenceIcon::Close)
             .test_support()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseLyrics)));
+        // Apple's panel stands where the shell puts it, as its queue does.
+        if palette.apple() && !page {
+            return div()
+                .id("lyrics-panel")
+                .test_support()
+                .size_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .opacity(arrival)
+                .child(
+                    div()
+                        .flex_none()
+                        .h(apple::rems(52.))
+                        .pl(apple::rems(16.))
+                        .pr(apple::rems(9.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(apple::rems(15.))
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .text_color(rgb(palette.text_primary))
+                        .child("Lyrics")
+                        .child(close),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .px(apple::rems(16.))
+                        .child(body),
+                )
+                .into_any_element();
+        }
         let header = div()
             .flex()
             .items_center()
             .justify_between()
             .gap_3()
-            .child(if page {
+            .child(if page && palette.apple() {
+                // The cover beside already names the song.
+                div()
+            } else if page {
                 div()
                     .min_w_0()
                     .truncate()
@@ -985,11 +1048,14 @@ impl Render for LyricsPane {
                 .bottom_0()
                 // Y2K's page runs on into the sheet, with no step above the
                 // player.
-                .bg(rgb(if (palette.y2k() || palette.new_look()) && page {
-                    palette.surface
-                } else {
-                    palette.lyrics_backdrop
-                }))
+                // Apple's page is tinted by the window behind it.
+                .when(!palette.apple(), |container| {
+                    container.bg(rgb(if (palette.y2k() || palette.new_look()) && page {
+                        palette.surface
+                    } else {
+                        palette.lyrics_backdrop
+                    }))
+                })
                 .opacity(arrival)
                 .flex()
                 .flex_col()
@@ -997,15 +1063,23 @@ impl Render for LyricsPane {
         if page {
             // The cover goes beside the lyrics when the page is wide enough
             // for both, and alone and centred when the song has no lyrics.
-            let beside =
-                new_look::page_width(window, cx) >= window.rem_size() * NOW_PLAYING_MIN_WIDTH;
+            let (art, min_width) = if palette.apple() {
+                (APPLE_COVER, APPLE_MIN_WIDTH)
+            } else {
+                (NOW_PLAYING_COVER, NOW_PLAYING_MIN_WIDTH)
+            };
+            // Apple's sidebar takes its share of the window too.
+            let room = new_look::page_card(cx)
+                .filter(|_| palette.apple())
+                .unwrap_or_else(|| new_look::page_width(window, cx));
+            let beside = room >= window.rem_size() * min_width;
             let cover = track.as_ref().filter(|_| beside).map(|track| {
                 let cache = services::AppServices::image_cache(cx);
                 div()
                     .id("now-playing-cover")
                     .test_support()
                     .flex_none()
-                    .w(NOW_PLAYING_COVER.size)
+                    .w(art.size)
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -1013,7 +1087,7 @@ impl Render for LyricsPane {
                         palette,
                         &cache,
                         track.artwork_url.as_deref(),
-                        NOW_PLAYING_COVER,
+                        art,
                         CadenceIcon::MusicNote,
                     ))
                     .child(
@@ -1034,10 +1108,14 @@ impl Render for LyricsPane {
                                     .truncate()
                                     .text_size(tokens::BODY_TEXT)
                                     .text_color(rgb(palette.text_muted))
-                                    .child(SharedString::from(format!(
-                                        "{} · {}",
-                                        track.artist, track.album
-                                    ))),
+                                    .child(if palette.apple() {
+                                        SharedString::from(track.artist.clone())
+                                    } else {
+                                        SharedString::from(format!(
+                                            "{} · {}",
+                                            track.artist, track.album
+                                        ))
+                                    }),
                             ),
                     )
             });

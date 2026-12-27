@@ -896,6 +896,8 @@ fn full_sample(palette: CadencePalette) -> Div {
         y2k_sample(frame, palette)
     } else if palette.new_look() {
         super::new_look::sample(frame, palette)
+    } else if palette.apple() {
+        super::apple::sample(frame, palette)
     } else {
         classic_sample(frame, palette)
     }

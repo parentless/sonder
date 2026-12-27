@@ -862,7 +862,7 @@ impl Sidebar {
             .child(
                 Self::header_button(
                     palette,
-                    "sidebar-new-playlist",
+                    "sidebar-create-playlist",
                     "Create playlist",
                     CadenceIcon::Plus,
                 )

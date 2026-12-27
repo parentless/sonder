@@ -1058,13 +1058,17 @@ impl Settings {
                     .child(div().mt_5().child(components::section_label(palette, "UI zoom"))
                         .child(Self::zoom_scale(palette, preferences.ui_zoom, cx))
                     )
-                    .child(if palette.y2k() {
+                    .child(if palette.y2k() || palette.apple() {
                         // The stored choice is kept for Classic.
                         div()
                             .mt_5()
                             .text_sm()
                             .text_color(rgb(palette.text_muted))
-                            .child("Y2K uses its own selection color.")
+                            .child(if palette.apple() {
+                                "Apple uses its own selection color."
+                            } else {
+                                "Y2K uses its own selection color."
+                            })
                     } else {
                         div().mt_5().child(components::section_label(palette, "Selection color"))
                             .child(div().mt_2().flex().flex_wrap().gap_2().children(
@@ -1106,7 +1110,7 @@ impl Settings {
                                         })),
                                 ),
                             ))
-                            .child(if palette.new_look() {
+                            .child(if palette.new_look() || palette.apple() {
                                 // The stored choices are kept for the others.
                                 div()
                                     .mt_5()
@@ -1115,7 +1119,11 @@ impl Settings {
                                     .border_color(rgb(palette.border))
                                     .text_size(tokens::BODY_TEXT)
                                     .text_color(rgb(palette.text_muted))
-                                    .child("New has no striped rows.")
+                                    .child(if palette.apple() {
+                                        "Apple has no striped rows."
+                                    } else {
+                                        "New has no striped rows."
+                                    })
                             } else {
                                 div()
                                     .mt_5()
@@ -2322,6 +2330,15 @@ impl Settings {
                     ))
                     .child(Self::theme_card(
                         palette,
+                        "settings-theme-apple",
+                        "Apple",
+                        "Bright, with your library on the side",
+                        ThemeStyle::Apple,
+                        scale,
+                        cx,
+                    ))
+                    .child(Self::theme_card(
+                        palette,
                         "settings-theme-y2k",
                         "Y2K",
                         "Glossy, blue and a little shiny",
@@ -2345,9 +2362,15 @@ impl Settings {
     ) -> impl IntoElement {
         let selected = appearance::Appearance::style(cx) == style;
         let card = components::filled_button(palette, id);
+        // Apple marks the choice in its red.
+        let mark = if palette.apple() {
+            palette.accent_text
+        } else {
+            palette.accent
+        };
         let card = if palette.y2k() {
             y2k::button(card, palette, false)
-        } else if palette.new_look() {
+        } else if palette.new_look() || palette.apple() {
             card.bg(rgb(palette.card))
                 .hover(|style| style.bg(rgb(palette.card_hover)))
         } else {
@@ -2361,7 +2384,7 @@ impl Settings {
             .rounded_2xl()
             .border_2()
             .border_color(rgb(if selected {
-                palette.accent
+                mark
             } else {
                 palette.border
             }))
@@ -2406,7 +2429,11 @@ impl Settings {
                                 .child(components::icon(
                                     CadenceIcon::Check,
                                     tokens::MENU_ICON,
-                                    palette.text_primary,
+                                    if palette.apple() {
+                                        mark
+                                    } else {
+                                        palette.text_primary
+                                    },
                                 ))
                                 .child("On"),
                         )
@@ -2486,7 +2513,14 @@ fn wait_label(remaining: Duration) -> String {
 /// narrow window or at a large zoom: the room left beside the sidebar and the
 /// tab list, against the example's own width.
 fn theme_sample_scale(window: &Window, cx: &App) -> f32 {
-    let sidebar = if is_compact_content_layout(window) {
+    let apple = appearance::Appearance::palette(cx).apple();
+    let sidebar = if apple {
+        if is_compact_content_layout(window) {
+            apple::COMPACT_SIDEBAR_WIDTH
+        } else {
+            apple::SIDEBAR_WIDTH
+        }
+    } else if is_compact_content_layout(window) {
         COMPACT_EXPANDED_SIDEBAR_WIDTH
     } else {
         EXPANDED_SIDEBAR_WIDTH
