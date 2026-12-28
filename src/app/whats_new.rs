@@ -42,13 +42,22 @@ const MONTHS: &[Month] = &[
         days: &[
             Day {
                 date: "Dec 28, 2026",
-                releases: &[Release {
-                    version: "0.8.117",
-                    notes: &[Note(
-                        New,
-                        "A No frame theme in Settings, Themes: the New theme without its black frame. One color, taken from the page's cover or the song playing, fills the whole window. It is off until you turn it on.",
-                    )],
-                }],
+                releases: &[
+                    Release {
+                        version: "0.8.118",
+                        notes: &[Note(
+                            Fixed,
+                            "No frame theme: a faint line no longer shows down the window beside the sidebar.",
+                        )],
+                    },
+                    Release {
+                        version: "0.8.117",
+                        notes: &[Note(
+                            New,
+                            "A No frame theme in Settings, Themes: the New theme without its black frame. One color, taken from the page's cover or the song playing, fills the whole window. It is off until you turn it on.",
+                        )],
+                    },
+                ],
             },
             Day {
                 date: "Dec 27, 2026",

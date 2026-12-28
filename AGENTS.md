@@ -39,7 +39,7 @@ them to polling `gh` by hand. `tests/visual/README.md` has the detail.
 
 ## Releases
 
-Every push to `main` runs `.github/workflows/release.yml`, builds and tests the Windows client, and uploads optimized executable/ZIP/checksum artifacts. A new stable Cargo package version publishes a matching `vMAJOR.MINOR.PATCH` GitHub release. Published versions are immutable; later pushes with the same version keep their artifacts in the workflow run. A matching `v*` tag can also trigger publication.
+Every push to `main` runs `.github/workflows/release.yml`, builds and tests the Windows client, and uploads optimized executable/checksum artifacts. If `windows.yml` was already run by hand on the same commit and passed, it publishes that build instead, in about a minute. A new stable Cargo package version publishes a matching `vMAJOR.MINOR.PATCH` GitHub release. Published versions are immutable; later pushes with the same version keep their artifacts in the workflow run. A matching `v*` tag can also trigger publication.
 
 Do not create the GitHub release manually. The workflow uploads assets to a draft and publishes it only after uploads finish, so installed copies never see incomplete releases. Bump both Cargo.toml and Cargo.lock before releasing an update. Keep versions plain `MAJOR.MINOR.PATCH`.
 

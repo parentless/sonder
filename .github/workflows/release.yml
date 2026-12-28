@@ -15,18 +15,89 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The Windows workflow is usually run on the branch first. If it passed for
+  # this very commit, its executable is what a second build would make.
+  tested:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      run: ${{ steps.find.outputs.run }}
+      seed: ${{ steps.find.outputs.seed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read and validate release version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "A stable MAJOR.MINOR.PATCH version is required"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Release tag must match the Cargo package version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Look for a finished build of this commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Only runs started by hand: they built exactly this commit, with its
+          # own workflow, and take write access to start. A pull request's run
+          # builds a merge of it, and may come from a fork.
+          run=""
+          for id in $(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/windows.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f event=workflow_dispatch -f status=success \
+            --jq '.workflow_runs[].id'); do
+            kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" \
+              --jq '[.artifacts[] | select(.name == "sonder-windows-x86_64" and (.expired | not))] | length')
+            if [ "$kept" -gt 0 ]; then run=$id; break; fi
+          done
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ -z "$run" ]; then
+            echo "No finished build of this commit; building it now." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "Publishing the build that passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
+          # New branches can read main's cache only, and nothing would build on
+          # main any more. When main has none, one build fills it.
+          key="v0-rust-vendor-$(git rev-parse --short=12 HEAD:vendor)-windows-"
+          caches=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/caches" \
+            -f ref=refs/heads/main -f key="$key" --jq '.total_count')
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$caches" -eq 0 ]; then
+            echo "seed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
+    needs: tested
+    if: needs.tested.outputs.run == ''
+    uses: ./.github/workflows/windows.yml
+
+  # Nothing waits for this one.
+  seed:
+    needs: tested
+    if: needs.tested.outputs.seed == 'true'
     uses: ./.github/workflows/windows.yml
 
   publish:
-    needs: windows
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    needs: [tested, windows]
+    # Skipping the build must not skip this; a failed build must.
+    if: >-
+      !cancelled() && needs.tested.result == 'success' &&
+      (needs.windows.result == 'success' || needs.tested.outputs.run != '') &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ needs.windows.outputs.version }}
+      VERSION: ${{ needs.tested.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -35,6 +106,9 @@ jobs:
         with:
           name: sonder-windows-x86_64
           path: dist
+          # This run's own build, or the one found above.
+          run-id: ${{ needs.tested.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Publish a new version once
         shell: bash
         run: |

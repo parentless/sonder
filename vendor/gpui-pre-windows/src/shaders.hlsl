@@ -261,6 +261,15 @@ float2 to_tile_position(float2 unit_vertex, AtlasTile tile) {
     return (float2(tile.bounds.origin) + unit_vertex * float2(tile.bounds.size)) / atlas_size;
 }
 
+// Sonder: how far into a tile sampling may go without reaching its neighbour.
+float4 tile_limits(AtlasTile tile) {
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    float2 origin = float2(tile.bounds.origin);
+    float2 size = float2(tile.bounds.size);
+    return float4(origin + 0.5, origin + size - 0.5) / atlas_size.xyxy;
+}
+
 // Selects corner radius based on quadrant.
 float pick_corner_radius(float2 center_to_point, Corners corner_radii) {
     if (center_to_point.x < 0.) {
@@ -1225,6 +1234,8 @@ struct PolychromeSpriteVertexOutput {
     nointerpolation uint sprite_id: TEXCOORD0;
     float4 position: SV_Position;
     float2 tile_position: POSITION;
+    // Sonder: the centres of the tile's outermost texels, as min and max.
+    nointerpolation float4 tile_limits: TEXCOORD1;
     float4 clip_distance: SV_ClipDistance;
 };
 
@@ -1232,6 +1243,7 @@ struct PolychromeSpriteFragmentInput {
     nointerpolation uint sprite_id: TEXCOORD0;
     float4 position: SV_Position;
     float2 tile_position: POSITION;
+    nointerpolation float4 tile_limits: TEXCOORD1;
 };
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
@@ -1248,6 +1260,7 @@ PolychromeSpriteVertexOutput polychrome_sprite_vertex(uint vertex_id: SV_VertexI
     PolychromeSpriteVertexOutput output;
     output.position = device_position;
     output.tile_position = tile_position;
+    output.tile_limits = tile_limits(sprite.tile);
     output.sprite_id = sprite_id;
     output.clip_distance = clip_distance;
     return output;
@@ -1255,7 +1268,10 @@ PolychromeSpriteVertexOutput polychrome_sprite_vertex(uint vertex_id: SV_VertexI
 
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
     PolychromeSprite sprite = poly_sprites[input.sprite_id];
-    float4 sample = t_sprite.Sample(s_sprite, input.tile_position);
+    // Sonder: tiles stand side by side in the atlas, so a stretched picture's
+    // edge would otherwise blend with its neighbour and show as a line.
+    float2 tile_position = clamp(input.tile_position, input.tile_limits.xy, input.tile_limits.zw);
+    float4 sample = t_sprite.Sample(s_sprite, tile_position);
     float distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
 
     float4 color = sample;

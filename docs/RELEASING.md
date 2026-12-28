@@ -6,6 +6,19 @@ and formatting checks, then uses `cargo build --release --locked` and packages
 `Sonder.exe` and its SHA-256 file. The GitHub repository name is embedded as the
 update feed with `CADENCE_UPDATE_REPOSITORY=${{ github.repository }}`.
 
+If the **Windows** workflow was already run by hand on the same commit and
+passed, the release publishes that executable instead of building it again:
+
+```bash
+git push origin my-branch
+gh workflow run windows.yml --ref my-branch   # about 10 minutes, tests included
+git push origin my-branch:main                # about a minute once that passed
+```
+
+Any other commit, even one with the same content, is built from the start.
+Dependencies and the crates in `vendor/` come from the Actions cache. Changing
+`vendor/` or the Rust version makes the next build slow once.
+
 ## Publish a version
 
 1. Update the stable `MAJOR.MINOR.PATCH` version in `Cargo.toml` and the `cadence`
@@ -19,7 +32,7 @@ update feed with `CADENCE_UPDATE_REPOSITORY=${{ github.repository }}`.
 
 Published versions are not overwritten on subsequent pushes. Increase the
 version to ship another update. Every successful build still has optimized
-artifacts attached to its Actions run. When tagging manually, the tag must
+artifacts attached to the Actions run that built it. When tagging manually, the tag must
 match the Cargo version; do not publish a competing release by hand.
 
 Keep old public GitHub releases for users and rollback.

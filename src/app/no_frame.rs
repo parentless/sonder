@@ -542,14 +542,26 @@ impl WindowColour {
                 width * (over / GLOW_WIDTH as f32),
                 height * (over / GLOW_HEIGHT as f32),
             );
-            img(ImageSource::Render(glow.look.glow.clone()))
+            // A stretched picture's outermost pixels are blended with whatever
+            // lies beside it in GPUI's atlas, clear or not, which showed as a
+            // line down the window. So the pad is cut off, never drawn.
+            div()
                 .absolute()
-                .right(-side)
-                .top(-above)
-                .w(width + side * 2.)
-                .h(height + above * 2.)
-                .object_fit(ObjectFit::Fill)
-                .opacity(glow.strength)
+                .right_0()
+                .top_0()
+                .w(width)
+                .h(height)
+                .overflow_hidden()
+                .child(
+                    img(ImageSource::Render(glow.look.glow.clone()))
+                        .absolute()
+                        .right(-side)
+                        .top(-above)
+                        .w(width + side * 2.)
+                        .h(height + above * 2.)
+                        .object_fit(ObjectFit::Fill)
+                        .opacity(glow.strength),
+                )
         };
         div()
             .absolute()

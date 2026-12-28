@@ -35,7 +35,28 @@ jobs:
           $toolchain = (Get-Content rust-toolchain.toml | Select-String '^channel = "(.+)"').Matches.Groups[1].Value
           rustup toolchain install $toolchain --profile minimal --component rustfmt,clippy
           rustup target add x86_64-pc-windows-msvc
+      # Cargo goes by file times, and a checkout makes every file look new. The
+      # vendored crates get an old one, so their cached builds count. The cache
+      # key carries their content: change one and it starts from nothing.
+      - name: Prepare the vendored crates for the cache
+        id: vendor
+        shell: pwsh
+        run: |
+          Get-ChildItem vendor -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = [datetime]'2020-01-01' }
+          $tree = git rev-parse --short=12 HEAD:vendor
+          if ($LASTEXITCODE -ne 0) { throw 'git rev-parse failed' }
+          "tree=$tree" >> $env:GITHUB_OUTPUT
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          # release.yml looks for this key on main; change both together.
+          key: vendor-${{ steps.vendor.outputs.tree }}
+          # The action throws away the build of every crate under a workspace's
+          # root, which is right for Sonder and wrong for vendor/. With src as
+          # the root, vendor/ is outside it. The second line has no target of its
+          # own; it puts Cargo.lock in the key.
+          workspaces: |
+            src -> ../target
+            . -> target/none
       - name: Read and validate release version
         id: version
         shell: pwsh
@@ -77,3 +98,8 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
           retention-days: 14
+      # Sonder itself is built anew each time; caching it would only add weight.
+      - name: Leave Sonder out of the cache
+        run: |
+          cargo clean -p cadence --target x86_64-pc-windows-msvc
+          cargo clean -p cadence --release --target x86_64-pc-windows-msvc
