@@ -1095,7 +1095,11 @@ impl Settings {
                             .child(Self::playback_setting_row(
                                 palette,
                                 "Cover gradient",
-                                "Tint the top of album and playlist pages with the colour of the cover.",
+                                if palette.no_frame() {
+                                    "Color the window after the page's cover or the song playing. Off, it stays gray."
+                                } else {
+                                    "Tint the top of album and playlist pages with the colour of the cover."
+                                },
                                 components::focus_ring_around(
                                     palette,
                                     &self.gradient_focus,
@@ -1121,6 +1125,8 @@ impl Settings {
                                     .text_color(rgb(palette.text_muted))
                                     .child(if palette.apple() {
                                         "Apple has no striped rows."
+                                    } else if palette.no_frame() {
+                                        "No frame has no striped rows."
                                     } else {
                                         "New has no striped rows."
                                     })
@@ -2325,6 +2331,15 @@ impl Settings {
                         "New",
                         "A quiet frame around your music",
                         ThemeStyle::New,
+                        scale,
+                        cx,
+                    ))
+                    .child(Self::theme_card(
+                        palette,
+                        "settings-theme-no-frame",
+                        "No frame",
+                        "One color, edge to edge",
+                        ThemeStyle::NoFrame,
                         scale,
                         cx,
                     ))

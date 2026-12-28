@@ -746,7 +746,7 @@ fn size_bucket(side: u32) -> u32 {
 /// coloured shades, so a mostly red cover with a bright yellow corner reads as
 /// red. Near-black and grey pixels carry no colour and are left out; a cover
 /// with none (black and white) falls back to its average grey.
-fn dominant_colour(image: &RenderImage) -> Option<u32> {
+pub(super) fn dominant_colour(image: &RenderImage) -> Option<u32> {
     let size = image.size(0);
     let (width, height) = (
         usize::try_from(size.width.0).ok()?,

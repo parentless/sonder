@@ -885,6 +885,13 @@ pub(super) fn sample(palette: CadencePalette, scale: f32) -> impl IntoElement {
 }
 
 fn full_sample(palette: CadencePalette) -> Div {
+    // No frame shows one colour of the many it takes.
+    let ground = no_frame::Ground::of(no_frame::SAMPLE_COLOUR, palette.dark);
+    let palette = if palette.no_frame() {
+        no_frame::palette(palette, ground)
+    } else {
+        palette
+    };
     let frame = div()
         .relative()
         .w(SAMPLE_WIDTH)
@@ -895,6 +902,11 @@ fn full_sample(palette: CadencePalette) -> Div {
     if palette.y2k() {
         y2k_sample(frame, palette)
     } else if palette.new_look() {
+        let frame = if palette.no_frame() {
+            frame.bg(vertical(rgb(ground.wash), rgb(ground.deep)))
+        } else {
+            frame
+        };
         super::new_look::sample(frame, palette)
     } else if palette.apple() {
         super::apple::sample(frame, palette)

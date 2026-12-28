@@ -1565,16 +1565,34 @@ impl Render for Toolbar {
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             // The page you are on is marked, like a selected row.
-                            .when(self.route == Route::Profile, |avatar| {
-                                avatar.shadow(vec![
-                                    gpui_kit::BoxShadow::new(
-                                        px(0.),
-                                        px(0.),
-                                        rgb(palette.text_primary).into(),
+                            .when(
+                                self.route == Route::Profile && palette.no_frame(),
+                                |avatar| {
+                                    // The initials' disc is see-through, so the
+                                    // mark goes round it and not behind it.
+                                    avatar.relative().child(
+                                        div()
+                                            .absolute()
+                                            .inset(px(-2.))
+                                            .rounded_full()
+                                            .border_2()
+                                            .border_color(rgb(palette.text_primary)),
                                     )
-                                    .spread_radius(px(2.)),
-                                ])
-                            })
+                                },
+                            )
+                            .when(
+                                self.route == Route::Profile && !palette.no_frame(),
+                                |avatar| {
+                                    avatar.shadow(vec![
+                                        gpui_kit::BoxShadow::new(
+                                            px(0.),
+                                            px(0.),
+                                            rgb(palette.text_primary).into(),
+                                        )
+                                        .spread_radius(px(2.)),
+                                    ])
+                                },
+                            )
                             .child(match profile_artwork {
                                 None if palette.new_look() => new_look::avatar(
                                     palette,
@@ -1605,14 +1623,18 @@ impl Render for Toolbar {
                                         .size(Rems(0.6875))
                                         .rounded_full()
                                         .bg(rgb(palette.accent))
-                                        .shadow(vec![
-                                            gpui_kit::BoxShadow::new(
-                                                px(0.),
-                                                px(0.),
-                                                rgb(palette.canvas).into(),
-                                            )
-                                            .spread_radius(px(3.)),
-                                        ]),
+                                        // No frame has no one colour behind
+                                        // it to be ringed in.
+                                        .when(!palette.no_frame(), |dot| {
+                                            dot.shadow(vec![
+                                                gpui_kit::BoxShadow::new(
+                                                    px(0.),
+                                                    px(0.),
+                                                    rgb(palette.canvas).into(),
+                                                )
+                                                .spread_radius(px(3.)),
+                                            ])
+                                        }),
                                 )
                             })
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(cx))),

@@ -45,6 +45,7 @@ mod home;
 mod http;
 mod image_cache;
 mod new_look;
+mod no_frame;
 mod playlist_buffer;
 #[cfg(target_os = "windows")]
 mod tray_host;
@@ -230,8 +231,15 @@ impl CadencePalette {
     }
 
     /// Whether the New look is on: a dark frame around a rounded page card.
+    /// No frame has its layout and materials, so it counts as New here.
     fn new_look(self) -> bool {
-        self.style == ThemeStyle::New
+        matches!(self.style, ThemeStyle::New | ThemeStyle::NoFrame)
+    }
+
+    /// Whether the No frame look is on: New on one colour that fills the
+    /// window.
+    fn no_frame(self) -> bool {
+        self.style == ThemeStyle::NoFrame
     }
 
     /// Whether the Apple look is on: a bright window with the library at its
@@ -241,10 +249,11 @@ impl CadencePalette {
     }
 
     /// The fill of a page's own root. Apple's pages are clear, so the colour
-    /// washed behind the top row carries on behind them.
+    /// washed behind the top row carries on behind them, and No frame's are,
+    /// so the window's colour does.
     fn page_fill(self) -> gpui_kit::Rgba {
         let mut fill = rgb(self.surface);
-        if self.apple() {
+        if self.apple() || self.no_frame() {
             fill.a = 0.;
         }
         fill

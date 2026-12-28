@@ -784,7 +784,11 @@ impl LyricsPane {
                 Live::Above => (CadenceIcon::ChevronUp, true),
                 Live::Below => (CadenceIcon::ChevronDown, false),
             };
-            let backdrop = rgb(palette.lyrics_backdrop);
+            // No frame's page shows the window, whose colour goes by the height.
+            let window_colour = appearance::Appearance::ground(cx)
+                .filter(|_| self.view == LyricsView::Page)
+                .map(|ground| ground.at(if top { 0.12 } else { 0.8 }));
+            let backdrop = rgb(window_colour.unwrap_or(palette.lyrics_backdrop));
             let pill = div()
                 .w_full()
                 .h(px(64.))
@@ -1042,14 +1046,18 @@ impl Render for LyricsPane {
                 .bottom_0()
                 // Y2K's page runs on into the sheet, with no step above the
                 // player.
-                // Apple's page is tinted by the window behind it.
-                .when(!palette.apple(), |container| {
-                    container.bg(rgb(if (palette.y2k() || palette.new_look()) && page {
-                        palette.surface
-                    } else {
-                        palette.lyrics_backdrop
-                    }))
-                })
+                // Apple's page is tinted by the window behind it, and so is
+                // No frame's.
+                .when(
+                    !palette.apple() && !(palette.no_frame() && page),
+                    |container| {
+                        container.bg(rgb(if (palette.y2k() || palette.new_look()) && page {
+                            palette.surface
+                        } else {
+                            palette.lyrics_backdrop
+                        }))
+                    },
+                )
                 .opacity(arrival)
                 .flex()
                 .flex_col()
@@ -1160,6 +1168,8 @@ impl Render for LyricsPane {
                             .bottom(y2k::PANEL_INSET)
                             .right(px(f32::from(y2k::PANEL_INSET.to_pixels(window.rem_size()))
                                 - PANEL_SLIDE * (1. - arrival)))
+                    } else if palette.no_frame() {
+                        no_frame::drawer(panel, palette)
                     } else {
                         panel
                             .border_l_1()

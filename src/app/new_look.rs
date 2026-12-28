@@ -192,6 +192,7 @@ struct Materials {
     /// A one pixel line round a secondary surface, or clear.
     secondary_edge: u32,
     secondary_drop: u32,
+    /// See-through, as the secondary fills, in No frame.
     selected: (u32, u32),
     selected_highlight: u32,
     field: u32,
@@ -209,6 +210,9 @@ struct Materials {
 
 fn materials(palette: CadencePalette) -> Materials {
     let materials = appearance_materials(palette);
+    if palette.no_frame() {
+        return window_materials(palette, materials);
+    }
     // On a dark page in an artist's colour, graphite would look like a hole:
     // the buttons let the colour through. A light page's white suits it as is.
     if palette.tinted && palette.dark {
@@ -225,6 +229,39 @@ fn materials(palette: CadencePalette) -> Materials {
     }
 }
 
+/// The materials on No frame's window: veils over its colour, and menus mixed
+/// from it.
+fn window_materials(palette: CadencePalette, materials: Materials) -> Materials {
+    let lift = |amount: f32| artist_art::mix(palette.surface, 0xFFFFFF, amount);
+    if palette.dark {
+        Materials {
+            secondary: (0xFFFFFF26, 0xFFFFFF1A),
+            secondary_hover: (0xFFFFFF33, 0xFFFFFF26),
+            secondary_pressed: (0xFFFFFF17, 0xFFFFFF17),
+            secondary_highlight: 0xFFFFFF1F,
+            secondary_drop: 0x00000000,
+            selected: (0xFFFFFF26, 0xFFFFFF12),
+            selected_highlight: 0xFFFFFF1F,
+            // Dense enough to read on over an artist's picture.
+            field: lift(0.12) << 8 | 0xC4,
+            field_shade: 0x0000001A,
+            menu: (lift(0.12), lift(0.08)),
+            menu_edge: 0xFFFFFF24,
+            track: 0xFFFFFF2E,
+            ..materials
+        }
+    } else {
+        Materials {
+            selected: (0xFFFFFFE6, 0xFFFFFFA6),
+            secondary_edge: 0x0000000F,
+            field: 0xFFFFFFB8,
+            menu: (lift(0.9), lift(0.75)),
+            track: 0x00000026,
+            ..materials
+        }
+    }
+}
+
 fn appearance_materials(palette: CadencePalette) -> Materials {
     if palette.dark {
         Materials {
@@ -238,9 +275,9 @@ fn appearance_materials(palette: CadencePalette) -> Materials {
             secondary_highlight: 0xFFFFFF2E,
             secondary_edge: 0x00000000,
             secondary_drop: 0x0000004D,
-            selected: (0x343438, 0x222225),
+            selected: (0x343438FF, 0x222225FF),
             selected_highlight: 0xFFFFFF24,
-            field: 0x1F1F22,
+            field: 0x1F1F22FF,
             field_edge: 0xFFFFFF1A,
             field_shade: 0x0000002E,
             menu: (0x313135, 0x29292C),
@@ -248,7 +285,7 @@ fn appearance_materials(palette: CadencePalette) -> Materials {
             menu_drop: 0x000000A6,
             veil: 0xFFFFFF14,
             veil_strong: 0xFFFFFF1C,
-            track: 0x38383C,
+            track: 0x38383CFF,
         }
     } else {
         Materials {
@@ -262,9 +299,9 @@ fn appearance_materials(palette: CadencePalette) -> Materials {
             secondary_highlight: 0xFFFFFFFF,
             secondary_edge: 0x0000001A,
             secondary_drop: 0x00000014,
-            selected: (0xFFFFFF, 0xECE9E4),
+            selected: (0xFFFFFFFF, 0xECE9E4FF),
             selected_highlight: 0xFFFFFFFF,
-            field: 0xFFFFFF,
+            field: 0xFFFFFFFF,
             field_edge: 0x0000001C,
             field_shade: 0x00000012,
             menu: (0xFFFFFF, 0xFCFBF9),
@@ -272,7 +309,7 @@ fn appearance_materials(palette: CadencePalette) -> Materials {
             menu_drop: 0x00000033,
             veil: 0x0000000D,
             veil_strong: 0x00000017,
-            track: 0xCFCBC4,
+            track: 0xCFCBC4FF,
         }
     }
 }
@@ -359,7 +396,7 @@ fn selected_shadows(palette: CadencePalette) -> Vec<BoxShadow> {
 /// The row of the page you are on.
 pub(super) fn selected<E: Styled>(element: E, palette: CadencePalette) -> E {
     element
-        .bg(gradient(materials(palette).selected))
+        .bg(glass(materials(palette).selected))
         .shadow(selected_shadows(palette))
 }
 
@@ -378,7 +415,7 @@ fn field_shadows(palette: CadencePalette) -> Vec<BoxShadow> {
 pub(super) fn field<E: Styled>(element: E, palette: CadencePalette) -> E {
     let m = materials(palette);
     element
-        .bg(rgb(m.field))
+        .bg(rgba(m.field))
         .border_1()
         .border_color(rgba(m.field_edge))
         .rounded(FIELD_RADIUS)
@@ -464,7 +501,7 @@ pub(super) fn slider_fill<E: Styled>(element: E, palette: CadencePalette) -> E {
 
 /// The unfilled part of a slider.
 pub(super) fn track(palette: CadencePalette) -> Rgba {
-    rgb(materials(palette).track)
+    rgba(materials(palette).track)
 }
 
 /// The small key hint in the search bar and dropdown.
@@ -507,6 +544,9 @@ pub(super) fn tile_icon(
         .rounded_bl(radius);
     let (tile, ink) = if lead {
         (tile.bg(primary_fill(palette)), palette.accent_glyph)
+    } else if palette.no_frame() {
+        let m = materials(palette);
+        (tile.bg(rgba(m.veil_strong)), palette.text_primary)
     } else if palette.dark {
         (
             tile.bg(gradient((0x4A4A50, 0x303034))),
@@ -559,6 +599,11 @@ pub(super) fn card_corners(palette: CadencePalette) -> impl IntoElement {
 // --- The little example in Settings -----------------------------------------
 
 pub(super) fn sample(frame: Div, palette: CadencePalette) -> Div {
+    let page = (!palette.no_frame()).then(|| {
+        at(4.7, 1.6, 13.75, 6.9)
+            .rounded(Rems(0.75))
+            .bg(rgb(palette.surface))
+    });
     let tile = |x: f32| {
         [
             at(x, 2.15, 6.3, 1.5)
@@ -585,11 +630,7 @@ pub(super) fn sample(frame: Div, palette: CadencePalette) -> Div {
         .child(field(at(4.7, 0.3, 8.4, 1.05), palette).rounded(Rems(0.4)))
         .child(bar(5.5, 0.7, 2.8, 0.25, palette.text_muted))
         .child(secondary(at(17.4, 0.3, 1.05, 1.05), palette).rounded_full())
-        .child(
-            at(4.7, 1.6, 13.75, 6.9)
-                .rounded(Rems(0.75))
-                .bg(rgb(palette.surface)),
-        )
+        .children(page)
         .children(tile(5.25))
         .children(tile(11.95))
         .children((0..3).map(|index| {

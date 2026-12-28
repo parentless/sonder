@@ -265,6 +265,8 @@ pub(super) struct PlaylistPage {
     visible_range: Range<usize>,
     request_offset: Option<u32>,
     play_on_load: bool,
+    /// Whether that play is a shuffled one.
+    shuffle_on_load: bool,
     previous: Option<PlaylistSnapshot>,
     loaded_at: Option<SystemTime>,
     backend: BackendHandle,
@@ -304,6 +306,7 @@ impl PlaylistPage {
             visible_range: 0..0,
             request_offset: None,
             play_on_load: false,
+            shuffle_on_load: false,
             backend,
             selected: None,
             tracks: Rc::default(),
@@ -345,19 +348,41 @@ impl PlaylistPage {
         _: &Rc<RefCell<playlist_buffer::PlaylistBuffer>>,
         cx: &mut Context<Self>,
     ) {
+        self.start(false, cx);
+    }
+
+    /// Plays the playlist from its first song, or shuffled from a random one
+    /// of those that are loaded.
+    fn start(&mut self, shuffled: bool, cx: &mut Context<Self>) {
         let playback = self.tracks.borrow().first_playback();
-        if let (Some((tracks, index, next)), Some(playlist)) = (playback, self.selected.clone()) {
-            self.player.update(cx, |player, cx| {
-                player.play_playlist(playlist, tracks, index, next, cx)
-            });
+        if let (Some(playback), Some(playlist)) = (playback, self.selected.clone()) {
+            self.start_window(playlist, playback, shuffled, cx);
         } else {
             let missing = self.tracks.borrow().missing_start();
             if let (Some(playlist), Some(offset)) = (self.selected.clone(), missing) {
                 self.play_on_load = true;
+                self.shuffle_on_load = shuffled;
                 self.viewport_request = None;
                 self.fetch_page(playlist, offset, cx);
             }
         }
+    }
+
+    /// Plays a run of loaded songs, and those that follow it.
+    fn start_window(
+        &mut self,
+        playlist: model::Playlist,
+        (mut tracks, mut index, next): (Vec<model::Track>, usize, Option<u32>),
+        shuffled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.player.update(cx, |player, cx| {
+            if shuffled {
+                player.shuffle_list(&mut tracks, cx);
+                index = 0;
+            }
+            player.play_playlist(playlist, tracks, index, next, cx)
+        });
     }
 
     /// X-ray is asked for one playlist at a time, so another playlist starts plain.
@@ -640,11 +665,9 @@ impl PlaylistPage {
                     if page.play_on_load {
                         if let (Some(index), Some(playlist)) = (play_start, page.selected.clone()) {
                             let playback = page.tracks.borrow().playback(index);
-                            if let Some((tracks, index, next)) = playback {
+                            if let Some(playback) = playback {
                                 page.play_on_load = false;
-                                page.player.update(cx, |player, cx| {
-                                    player.play_playlist(playlist, tracks, index, next, cx)
-                                });
+                                page.start_window(playlist, playback, page.shuffle_on_load, cx);
                             }
                         } else if let (Some(playlist), Some(next)) =
                             (page.selected.clone(), page.next_offset)
@@ -864,6 +887,7 @@ fn release_ref(release: &model::Release) -> model::AlbumRef {
 }
 
 mod artist_hero;
+pub(in crate::app) use artist_hero::PictureSight;
 
 pub(super) struct ArtistPage {
     backend: BackendHandle,
@@ -2424,6 +2448,17 @@ impl AlbumPage {
             .update(cx, |player, cx| player.play_context(tracks, 0, cx));
     }
 
+    fn play_shuffled(&mut self, tracks: &Arc<[model::Track]>, cx: &mut Context<Self>) {
+        if tracks.is_empty() {
+            return;
+        }
+        let mut tracks = tracks.to_vec();
+        self.player.update(cx, |player, cx| {
+            player.shuffle_list(&mut tracks, cx);
+            player.play_context(tracks, 0, cx)
+        });
+    }
+
     /// Queues the whole album right after the current song.
     fn queue(&mut self, tracks: &Arc<[model::Track]>, cx: &mut Context<Self>) {
         let tracks = tracks.to_vec();
@@ -3302,12 +3337,13 @@ impl PlaylistPage {
                     .children(failed),
             );
         }
-        page_header()
+        page_header(palette)
             .child(detail_cover(
                 palette,
                 &self.image_cache,
                 artwork_url.as_deref(),
                 CadenceIcon::Playlist,
+                window,
             ))
             .child(
                 div()
@@ -3330,13 +3366,25 @@ impl PlaylistPage {
                             .items_center()
                             .gap_3()
                             .mt_2()
-                            .child(
-                                components::play_circle(palette, "playlist-play")
-                                    .test_support()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.play(&playback_tracks, cx);
-                                    })),
-                            )
+                            .map(|row| {
+                                if palette.no_frame() {
+                                    return row.children(components::play_and_shuffle(
+                                        palette,
+                                        ("playlist-play", "Play playlist"),
+                                        ("playlist-shuffle", "Shuffle playlist"),
+                                        false,
+                                        cx.listener(|this, _, _, cx| this.start(false, cx)),
+                                        cx.listener(|this, _, _, cx| this.start(true, cx)),
+                                    ));
+                                }
+                                row.child(
+                                    components::play_circle(palette, "playlist-play")
+                                        .test_support()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.play(&playback_tracks, cx);
+                                        })),
+                                )
+                            })
                             .child(more)
                             .when(self.xray_failed, |row| {
                                 row.child(
@@ -3835,7 +3883,7 @@ impl Render for ArtistPage {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .bg(rgb(palette.surface))
+                .when(!palette.no_frame(), |page| page.bg(rgb(palette.surface)))
                 .text_color(rgb(palette.text))
                 // Apple's row lies over the artist page for its picture's
                 // sake; the list of releases starts under it.
@@ -3861,7 +3909,8 @@ impl Render for ArtistPage {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(rgb(palette.surface))
+            // No frame's picture lies behind the page.
+            .when(!palette.no_frame(), |page| page.bg(rgb(palette.surface)))
             .text_color(rgb(palette.text))
             .child(
                 div()
@@ -4189,12 +4238,13 @@ impl AlbumPage {
                     .when(!items_empty, |row| row.child(more)),
             );
         }
-        page_header()
+        page_header(palette)
             .child(detail_cover(
                 palette,
                 &self.image_cache,
                 artwork_url.as_deref(),
                 CadenceIcon::MusicNote,
+                window,
             ))
             .child(
                 div()
@@ -4202,13 +4252,16 @@ impl AlbumPage {
                     .flex_col()
                     .items_start()
                     .gap_2()
-                    // Y2K's wide cut runs out of a narrow column, so there the
-                    // name wraps onto a second line instead.
-                    .when(palette.y2k(), |column| column.flex_1().min_w_0())
+                    // Y2K's wide cut and No frame's large type run out of a
+                    // narrow column, so there the name wraps onto a second line
+                    // instead.
+                    .when(palette.y2k() || palette.no_frame(), |column| {
+                        column.flex_1().min_w_0()
+                    })
                     .child(
                         components::hero_title(palette, name, window)
                             .font_weight(gpui_kit::FontWeight::BOLD)
-                            .when(palette.y2k(), |title| {
+                            .when(palette.y2k() || palette.no_frame(), |title| {
                                 title.w_full().text_ellipsis().line_clamp(2)
                             }),
                     )
@@ -4219,16 +4272,31 @@ impl AlbumPage {
                             .items_center()
                             .gap_3()
                             .mt_3()
-                            .child(
-                                components::play_circle(palette, "album-play")
-                                    .test_support()
-                                    .on_click({
-                                        let tracks = playback_tracks.clone();
+                            .map(|row| {
+                                let tracks = playback_tracks.clone();
+                                if palette.no_frame() {
+                                    let shuffled = playback_tracks.clone();
+                                    return row.children(components::play_and_shuffle(
+                                        palette,
+                                        ("album-play", "Play album"),
+                                        ("album-shuffle", "Shuffle album"),
+                                        tracks.is_empty(),
                                         cx.listener(move |this, _, _, cx| {
                                             this.play(&tracks, cx);
-                                        })
-                                    }),
-                            )
+                                        }),
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.play_shuffled(&shuffled, cx);
+                                        }),
+                                    ));
+                                }
+                                row.child(
+                                    components::play_circle(palette, "album-play")
+                                        .test_support()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.play(&tracks, cx);
+                                        })),
+                                )
+                            })
                             .when(!items_empty, |row| row.child(more)),
                     ),
             )
@@ -4397,7 +4465,10 @@ fn cover_tint(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<u32> {
-    if !services::AppServices::preferences(cx).cover_gradient {
+    // No frame's whole window has the cover's colour.
+    if !services::AppServices::preferences(cx).cover_gradient
+        || appearance::Appearance::palette(cx).no_frame()
+    {
         return None;
     }
     let side =
@@ -4499,8 +4570,20 @@ fn detail_cover(
     cache: &Entity<image_cache::BoundedImageCache>,
     url: Option<&str>,
     fallback: CadenceIcon,
+    window: &Window,
 ) -> Div {
-    let radius = tokens::ALBUM_ARTWORK.radius;
+    let art = match palette.no_frame() {
+        true if no_frame::is_tight(window) => tokens::ArtworkSize {
+            size: Rems(9.5),
+            radius: Rems(1.),
+        },
+        true => tokens::ArtworkSize {
+            radius: Rems(1.25),
+            ..tokens::ALBUM_ARTWORK
+        },
+        false => tokens::ALBUM_ARTWORK,
+    };
+    let radius = art.radius;
     // Black reads far heavier on a light page, so it is eased there.
     let dark = {
         let surface = palette.surface;
@@ -4515,7 +4598,13 @@ fn detail_cover(
     let shadows = vec![
         layer(1., 2., 0x00000040),
         layer(8., 16., 0x00000040),
-        layer(24., 48., 0x00000055),
+        if palette.no_frame() {
+            // The page is cut off where its card would be, and here that shows:
+            // the shadow has to end before it.
+            layer(14., 24., 0x00000055)
+        } else {
+            layer(24., 48., 0x00000055)
+        },
     ];
     div()
         .relative()
@@ -4524,13 +4613,7 @@ fn detail_cover(
         // A tight shadow where the cover meets the page, a mid one for lift
         // and a wide soft one for depth, rather than a single smudge.
         .shadow(shadows)
-        .child(components::artwork(
-            palette,
-            cache,
-            url,
-            tokens::ALBUM_ARTWORK,
-            fallback,
-        ))
+        .child(components::artwork(palette, cache, url, art, fallback))
         .child(components::cover_ring(palette, radius))
 }
 
@@ -4555,13 +4638,15 @@ fn apple_cover(
     ))
 }
 
-fn page_header() -> Div {
+fn page_header(palette: CadencePalette) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap_7()
         .mb(DETAIL_HEADER_PADDING)
+        // The buttons stand on the cover's foot.
+        .when(palette.no_frame(), |header| header.items_end())
 }
 
 #[cfg(test)]

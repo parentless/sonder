@@ -22,7 +22,7 @@ const APPLE_HEIGHT: f32 = 390. / 16.;
 /// The words' place in the header's bottom left corner, in rems.
 const INSET: f32 = 2.;
 const BOTTOM: f32 = 2.5;
-const ACTIONS: f32 = 3.;
+const ACTIONS: f32 = components::PLAY_ACTION_SIZE.0;
 const ACTIONS_GAP: f32 = 1.375;
 const LISTENERS: f32 = 1.125;
 const LISTENERS_GAP: f32 = 0.75;
@@ -55,9 +55,54 @@ pub(super) struct Hero {
     pad: f32,
     /// A banner that would swallow the words under the usual wash.
     heavy: bool,
+    /// How much of the picture's top would swallow what No frame has there.
+    top_against: f32,
     /// The photo's main colour, unless the listener turned cover colours off.
     colour: Option<u32>,
     wash: Option<(u32, Arc<RenderImage>)>,
+    /// The picture cannot be had.
+    failed: bool,
+}
+
+/// What No frame's window can take from the artist's picture.
+pub(in crate::app) enum PictureSight {
+    Coming,
+    Missing,
+    /// It is in, with its main colour unless the listener wants none.
+    Shown(Option<u32>),
+}
+
+/// Where the picture is drawn. New's lies in its page card; No frame's fills
+/// the window's width and runs behind everything that stands at its top.
+struct Place {
+    /// The whole picture, and the part of its height that is the header.
+    width: Pixels,
+    height: Pixels,
+    header: Pixels,
+    /// The page's left edge and width inside it.
+    lead: Pixels,
+    page: Pixels,
+}
+
+impl Place {
+    /// A picture that is as wide as the page it heads.
+    fn page(width: Pixels, height: Pixels, header: Pixels) -> Self {
+        Self {
+            width,
+            height,
+            header,
+            lead: px(0.),
+            page: width,
+        }
+    }
+}
+
+/// No frame's picture, for the workspace to paint behind the window.
+pub(in crate::app) struct WindowPicture {
+    pub layer: AnyElement,
+    /// Its foot, from the window's top, and how far it has faded in.
+    pub bottom: Pixels,
+    pub fade: f32,
 }
 
 impl Hero {
@@ -69,6 +114,8 @@ impl Hero {
         self.aspect = 0.;
         self.pad = 0.;
         self.heavy = false;
+        self.top_against = 0.;
+        self.failed = false;
     }
 
     fn fade(&self, cx: &App) -> f32 {
@@ -159,11 +206,14 @@ impl ArtistPage {
     pub(in crate::app) fn page_palette(&self, cx: &App) -> CadencePalette {
         let palette = appearance::Appearance::palette(cx);
         match self.hero.colour {
-            Some(colour) if palette.new_look() => artist_art::tinted_palette(
-                palette,
-                artist_art::tint(colour, palette.dark),
-                self.hero.fade(cx),
-            ),
+            // No frame's whole window has the colour already.
+            Some(colour) if palette.new_look() && !palette.no_frame() => {
+                artist_art::tinted_palette(
+                    palette,
+                    artist_art::tint(colour, palette.dark),
+                    self.hero.fade(cx),
+                )
+            }
             _ => palette,
         }
     }
@@ -197,6 +247,11 @@ impl ArtistPage {
             }
         }
         let wanted = self.wanted_picture();
+        let mut failed = false;
+        let mut arrived = |art: Option<Result<_, gpui_kit::ImageCacheError>>| {
+            failed = matches!(art, Some(Err(_)));
+            art?.ok()
+        };
         let size = wanted.as_ref().and_then(|picture| {
             self.image_cache.update(cx, |cache, cx| {
                 if picture.banner {
@@ -206,16 +261,21 @@ impl ArtistPage {
                     let palette = appearance::Appearance::palette(cx);
                     let dark = palette.dark || palette.apple();
                     let heavy = artist_art::words_need_more_wash(&banner, dark);
-                    Some((banner.size(0), 0, heavy))
+                    let top = artist_art::top_against_words(&banner, dark);
+                    Some((banner.size(0), 0, heavy, top))
                 } else {
-                    let art = cache.artist_hero(&picture.url, window, cx)?.ok()?;
-                    Some((art.photo.size(0), artist_art::PHOTO_PAD, false))
+                    let art = arrived(cache.artist_hero(&picture.url, window, cx))?;
+                    let dark = appearance::Appearance::palette(cx).dark;
+                    let top = artist_art::top_against_words(&art.photo, dark);
+                    Some((art.photo.size(0), artist_art::PHOTO_PAD, false, top))
                 }
             })
         });
+        self.hero.failed = failed;
         match (wanted, size) {
-            (Some(picture), Some((size, pad, heavy))) => {
+            (Some(picture), Some((size, pad, heavy, top_against))) => {
                 self.hero.heavy = heavy;
+                self.hero.top_against = top_against;
                 let width = (size.width.0 - 2 * pad as i32).max(1) as f32;
                 self.hero.aspect = size.height.0 as f32 / width;
                 self.hero.pad = pad as f32 / width;
@@ -239,7 +299,10 @@ impl ArtistPage {
             // A picture pushed out of the cache is on its way back, or Spotify
             // is being asked again: the page keeps what it has meanwhile.
             _ if self.hero.ready_at.is_some() => {}
-            _ => self.hero.reset(),
+            _ => {
+                self.hero.reset();
+                self.hero.failed = failed;
+            }
         }
         if self.hero.ready_at.is_some() && self.hero.fade(cx) < 1. {
             window.request_animation_frame();
@@ -265,8 +328,10 @@ impl ArtistPage {
             cx.drop_image(old, Some(window));
         }
         let palette = self.page_palette(cx);
+        // In No frame the songs have the window's palette, as everything has.
+        let palette = (!palette.no_frame()).then_some(palette);
         self.track_list
-            .update(cx, |list, cx| list.set_palette(Some(palette), cx));
+            .update(cx, |list, cx| list.set_palette(palette, cx));
     }
 
     fn hero_width(&self, window: &Window) -> Pixels {
@@ -307,7 +372,8 @@ impl ArtistPage {
         let rem = window.rem_size();
         let width = self.hero_width(window);
         let height = apple::rems(390.).to_pixels(rem);
-        let picture = self.hero_picture(palette, width, height, rem, cx);
+        let place = Place::page(width, height, height);
+        let picture = self.hero_picture(palette, place, rem, cx);
         // White only once there is a picture to read it on.
         let (ink, soft) = if picture.is_some() {
             (0xFFFFFF, 0xFFFFFF)
@@ -413,6 +479,11 @@ impl ArtistPage {
         let zoom = rem / px(16.);
         let width = self.hero_width(window);
         let height = self.hero.height.max(unit(HEIGHT));
+        // No frame's picture is the window's, not the page's.
+        let picture = (!palette.no_frame()).then(|| {
+            let place = Place::page(width, height + unit(RUNS_ON), height);
+            self.hero_picture(palette, place, rem, cx)
+        });
         let header = div()
             .id("artist-header")
             .test_support()
@@ -420,7 +491,7 @@ impl ArtistPage {
             .w_full()
             .h(height)
             .flex_none()
-            .children(self.hero_picture(palette, width, height + unit(RUNS_ON), rem, cx));
+            .children(picture.flatten());
 
         let motion = self.header_motion.read(cx);
         let name = motion.name.clone();
@@ -525,11 +596,19 @@ impl ArtistPage {
     fn hero_picture(
         &self,
         palette: CadencePalette,
-        width: Pixels,
-        height: Pixels,
+        place: Place,
         rem: Pixels,
         cx: &App,
     ) -> Option<AnyElement> {
+        let Place {
+            width,
+            height,
+            header,
+            lead,
+            page,
+        } = place;
+        // Under the sidebar and the toolbar too.
+        let behind = palette.no_frame();
         let Picture { url, banner } = self.hero.picture.clone()?;
         let fade = self.hero.fade(cx);
         if fade <= 0. {
@@ -537,12 +616,6 @@ impl ArtistPage {
         }
         let aspect = self.hero.aspect.max(0.1);
         let pad = self.hero.pad;
-        // The header's own height, which the layer runs past.
-        let header = if palette.apple() {
-            height
-        } else {
-            height - Rems(RUNS_ON).to_pixels(rem)
-        };
         // Pictures are drawn a little past the card's edge, so that a
         // stretched one's outermost pixels do not show as a line.
         let bleed = px(6.);
@@ -552,13 +625,19 @@ impl ArtistPage {
         let widest = if banner {
             width + bleed * 2.
         } else {
-            (width * 0.66).min(header * 1.75)
+            // A queue beside the page stands over the photo as well.
+            (page * 0.66).min(header * 1.75) + (width - lead - page)
         };
         let photo_width = widest.max((height + bleed) / aspect);
         let photo_height = photo_width * aspect;
         let spare = width - photo_width;
         // Wider than the card, it is cropped evenly; else it stands at the right.
-        let left = if spare < px(0.) { spare / 2. } else { spare };
+        let left = if spare < px(0.) {
+            // Evenly about the page, as far as it still covers the window.
+            (spare / 2. + (lead - (width - lead - page)) / 2.).clamp(spare, px(0.))
+        } else {
+            spare
+        };
         let above = if banner {
             (photo_height - height) * 0.25
         } else {
@@ -569,9 +648,9 @@ impl ArtistPage {
         // a narrow card, where the photo passes under them, or a banner too
         // close to the words' own colour.
         let strong = if banner {
-            width < Rems(40.).to_pixels(rem) || self.hero.heavy
+            page < Rems(40.).to_pixels(rem) || self.hero.heavy
         } else {
-            left < width * 0.3
+            left - lead < page * 0.3
         };
 
         let part = |take_photo: bool| {
@@ -596,9 +675,9 @@ impl ArtistPage {
             // A banner fills the card, so its wash stays nearer the words and
             // leaves more of the picture clear.
             let (across, strength) = match (strong, banner) {
-                (true, _) => (width * 0.85, 1.),
-                (false, true) => (width * 0.52, 0.85),
-                (false, false) => (width * 0.62, 1.),
+                (true, _) => (lead + page * 0.85, 1.),
+                (false, true) => (lead + page * 0.52, 0.85),
+                (false, false) => (lead + page * 0.62, 1.),
             };
             let wash = || {
                 img(ImageSource::Render(wash.clone()))
@@ -651,6 +730,27 @@ impl ArtistPage {
                         ),
                 )
                 .children(wash)
+                // No frame's sidebar and toolbar stand on it, so it turns
+                // towards the page's colour under them.
+                .when(behind, |layer| {
+                    let veil = |degrees: f32, strength: f32| {
+                        let page = rgb(palette.surface);
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .bg(gpui_kit::linear_gradient(
+                                degrees,
+                                gpui_kit::linear_color_stop(page.opacity(strength), 0.),
+                                gpui_kit::linear_color_stop(page.opacity(0.), 1.),
+                            ))
+                    };
+                    layer.child(veil(90., 0.8).bottom_0().w(lead * 1.7)).child(
+                        veil(180., 0.6 + 0.35 * self.hero.top_against)
+                            .right_0()
+                            .h(Rems(9. + 3. * self.hero.top_against).to_pixels(rem)),
+                    )
+                })
                 // Apple's row stands on the picture, so its top is dimmed.
                 .when(palette.apple(), |layer| {
                     layer.child(
@@ -695,6 +795,74 @@ impl ArtistPage {
         )
     }
 
+    /// Asks for the picture and says what is known of it, before the window is
+    /// drawn in its colour.
+    pub(in crate::app) fn window_sight(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PictureSight {
+        self.prepare_hero(window, cx);
+        if self.hero.ready_at.is_some() {
+            return PictureSight::Shown(self.hero.colour);
+        }
+        let coming = if self.artist.is_none() {
+            self.error.is_none()
+        } else {
+            self.listeners_request.is_some()
+                || (self.wanted_picture().is_some() && !self.hero.failed)
+        };
+        if coming {
+            PictureSight::Coming
+        } else {
+            PictureSight::Missing
+        }
+    }
+
+    /// The picture across No frame's window, at the height the page is scrolled
+    /// to. `lead` is where the page starts.
+    pub(in crate::app) fn window_picture(
+        &self,
+        palette: CadencePalette,
+        lead: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> Option<WindowPicture> {
+        if self.releases.show_all && self.releases.shelves.is_some() {
+            return None;
+        }
+        let rem = window.rem_size();
+        let unit = |value: Rems| value.to_pixels(rem);
+        let top = self.content_state.logical_scroll_top();
+        if top.item_ix > 0 {
+            return None;
+        }
+        // The header starts under the toolbar, and the picture above it.
+        let header = self.hero.height.max(unit(Rems(HEIGHT))) + unit(tokens::TOOLBAR_HEIGHT);
+        let height = header + unit(Rems(RUNS_ON));
+        let bottom = height - top.offset_in_item;
+        if bottom <= px(0.) {
+            return None;
+        }
+        let place = Place {
+            width: window.viewport_size().width,
+            height,
+            header,
+            lead,
+            page: self.hero_width(window),
+        };
+        Some(WindowPicture {
+            layer: div()
+                .absolute()
+                .top(-top.offset_in_item)
+                .left_0()
+                .child(self.hero_picture(palette, place, rem, cx)?)
+                .into_any_element(),
+            bottom,
+            fade: self.hero.fade(cx),
+        })
+    }
+
     /// Play and Shuffle. Held in place but off while the songs load; gone when
     /// there are none.
     fn play_actions(&self, palette: CadencePalette, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -702,78 +870,35 @@ impl ArtistPage {
         if self.tracks.is_empty() && !loading {
             return None;
         }
-        let action = |id: &'static str, label: &'static str, is_primary: bool| {
-            let shape = |button: gpui_kit::Stateful<gpui_kit::Div>| {
-                button
-                    .h(Rems(ACTIONS))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .map(|button| {
-                        if is_primary {
-                            button.px_6().gap(Rems(0.4375))
-                        } else {
-                            button.w(Rems(ACTIONS))
-                        }
-                    })
-            };
-            let ink = if is_primary {
-                palette.on_accent
-            } else {
-                palette.text_primary
-            };
-            let glyph = if is_primary {
-                CadenceIcon::Play
-            } else {
-                CadenceIcon::Shuffle
-            };
-            let face = |button: gpui_kit::Stateful<gpui_kit::Div>| {
-                button
-                    .text_color(rgb(ink))
-                    .text_size(Rems(0.9375))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(components::icon(glyph, tokens::CONTROL_ICON, ink))
-                    .when(is_primary, |button| button.child("Play"))
-            };
-            if loading {
-                let button = shape(div().id(id))
-                    .role(gpui_kit::Role::Button)
-                    // GPUI has no disabled state to report, so the name says it.
-                    .aria_label(format!("{label}, unavailable"));
-                let button = if is_primary {
-                    new_look::primary(button, palette)
-                } else {
-                    new_look::secondary(button, palette)
-                };
-                face(button).test_support()
-            } else {
-                let button = new_look::button(
-                    shape(components::filled_button(palette, id)),
-                    palette,
-                    is_primary,
-                )
-                .aria_label(label)
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.play_popular(!is_primary, cx);
-                }));
-                face(button).test_support()
-            }
+        let play = components::PlayAction {
+            id: "artist-play",
+            label: "Play popular songs",
+            shuffle: false,
+            loading,
         };
-        let play = action("artist-play", "Play popular songs", true);
-        let shuffle = action("artist-shuffle", "Shuffle popular songs", false);
+        let shuffle = components::PlayAction {
+            id: "artist-shuffle",
+            label: "Shuffle popular songs",
+            shuffle: true,
+            loading,
+        };
         Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .when(loading, |row| row.opacity(0.45))
-                .child(play)
-                .child(shuffle)
+            components::play_actions(loading)
+                .child(
+                    play.button(
+                        palette,
+                        cx.listener(|this, _, _, cx| this.play_popular(false, cx)),
+                    )
+                    .test_support(),
+                )
+                .child(
+                    shuffle
+                        .button(
+                            palette,
+                            cx.listener(|this, _, _, cx| this.play_popular(true, cx)),
+                        )
+                        .test_support(),
+                )
                 .into_any_element(),
         )
     }
@@ -787,13 +912,7 @@ impl ArtistPage {
         let mut tracks = self.tracks.to_vec();
         services::AppServices::player(cx).update(cx, |player, cx| {
             if shuffled {
-                if !player.shuffle() {
-                    player.toggle_shuffle(cx);
-                }
-                // Shuffle picks only from the songs after the one playing, so
-                // the random first song is turned to the front: none is left out.
-                let start = fastrand::usize(..tracks.len());
-                tracks.rotate_left(start);
+                player.shuffle_list(&mut tracks, cx);
             }
             player.play_context(tracks, 0, cx);
         });

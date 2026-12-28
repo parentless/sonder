@@ -8627,6 +8627,8 @@ fn switching_back_from_y2k_restores_classic() {
     let classic = look(&mut fixture);
     assert_eq!(classic.0, ThemeStyle::Classic);
     fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
+    // The last cards sit below the fold of the test's window.
+    scroll_settings(&mut fixture, 200.);
     fixture.update(|window, cx| window.click("settings-theme-y2k", cx));
     let y2k = look(&mut fixture);
     assert_eq!(y2k.0, ThemeStyle::Y2k);
@@ -9182,6 +9184,181 @@ fn a_small_zoomed_window_keeps_its_top_row_clear_of_the_window_controls() {
     crate::app::title_bar::force(false);
 }
 
+// --- No frame ---------------------------------------------------------------
+
+/// A window in the No frame look, `width` wide.
+fn no_frame_fixture(width: f32) -> Fixture {
+    let mut fixture = Fixture::at_width(width);
+    fixture.update(|window, cx| {
+        cx.set_reduce_motion(true);
+        appearance::Appearance::set_style(ThemeStyle::NoFrame, window, cx)
+    });
+    fixture
+}
+
+/// Puts a one-colour picture of `rgb` in the cache as `url`.
+fn seed_cover(fixture: &mut Fixture, url: &'static str, [r, g, b]: [u8; 3]) {
+    fixture.update(move |_, cx| {
+        // Blue first, as GPUI holds pictures.
+        let pixels = image::RgbaImage::from_pixel(64, 64, image::Rgba([b, g, r, 255]));
+        let picture = Arc::new(gpui_kit::RenderImage::new([image::Frame::new(pixels)]));
+        services::AppServices::image_cache(cx).update(cx, |cache, _| {
+            cache.seed_artist_fixture(url, picture);
+        });
+    });
+}
+
+fn track_with_cover(id: usize, url: &str) -> model::Track {
+    model::Track {
+        artwork_url: Some(url.into()),
+        ..track(id)
+    }
+}
+
+fn page_colour(fixture: &mut Fixture) -> [i32; 3] {
+    let surface = fixture.update(|_, cx| appearance::Appearance::palette(cx).surface);
+    [16, 8, 0].map(|shift| ((surface >> shift) & 0xff) as i32)
+}
+
+const RED_COVER: &str = "https://fixtures.invalid/red.png";
+const BLUE_COVER: &str = "https://fixtures.invalid/blue.png";
+
+#[test]
+fn switching_back_from_no_frame_restores_classic_whatever_was_playing() {
+    let mut fixture = Fixture::new(true);
+    let look = |fixture: &mut Fixture| {
+        fixture.update(|_, cx| {
+            let palette = appearance::Appearance::palette(cx);
+            let theme = gpui_kit::component::Theme::global(cx);
+            (palette, theme.colors.background, theme.colors.popover)
+        })
+    };
+    let classic = look(&mut fixture);
+    assert_eq!(classic.0.style, ThemeStyle::Classic);
+    fixture.update(|_, cx| cx.set_reduce_motion(true));
+    seed_cover(&mut fixture, RED_COVER, [200, 40, 40]);
+    fixture.play(track_with_cover(0, RED_COVER));
+    fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
+    fixture.update(|window, cx| window.click("settings-theme-no-frame", cx));
+    let plain = crate::app::no_frame::DARK.surface;
+    fixture.wait_for(move |_, cx| {
+        let palette = appearance::Appearance::palette(cx);
+        palette.no_frame()
+            && palette.surface != plain
+            && palette.surface != crate::app::no_frame::LIGHT.surface
+    });
+    fixture.update(|window, cx| window.click("settings-theme-classic", cx));
+    assert!(look(&mut fixture) == classic);
+}
+
+#[test]
+fn no_frame_takes_the_colour_of_the_song_unless_colours_are_off() {
+    let mut fixture = no_frame_fixture(1280.);
+    fixture.update(|_, cx| {
+        services::AppServices::set_cover_gradient(true, cx);
+    });
+    seed_cover(&mut fixture, RED_COVER, [200, 40, 40]);
+    seed_cover(&mut fixture, BLUE_COVER, [40, 80, 210]);
+    fixture.play(track_with_cover(0, RED_COVER));
+    fixture.wait_for(|_, cx| {
+        let surface = appearance::Appearance::palette(cx).surface;
+        surface >> 16 > (surface & 0xff) + 12
+    });
+    fixture.play(track_with_cover(1, BLUE_COVER));
+    fixture.wait_for(|_, cx| {
+        let surface = appearance::Appearance::palette(cx).surface;
+        surface & 0xff > (surface >> 16) + 12
+    });
+    // The listener wants no colours: plain grey, at once.
+    fixture.update(|_, cx| {
+        services::AppServices::set_cover_gradient(false, cx);
+        cx.refresh_windows();
+    });
+    fixture.update(|_, _| {});
+    let [r, g, b] = page_colour(&mut fixture);
+    assert!((r - b).abs() <= 6 && (r - g).abs() <= 6, "{r} {g} {b}");
+}
+
+#[test]
+fn no_frame_asks_for_no_frames_while_nothing_moves() {
+    let mut fixture = no_frame_fixture(1280.);
+    fixture.update(|_, cx| cx.set_reduce_motion(false));
+    seed_cover(&mut fixture, RED_COVER, [200, 40, 40]);
+    // A paused song, so nothing on screen is meant to move.
+    fixture.play(track_with_cover(0, RED_COVER));
+    let plain = crate::app::no_frame::DARK.surface;
+    fixture.wait_for(move |_, cx| appearance::Appearance::palette(cx).surface != plain);
+    let frames = |fixture: &mut Fixture, count: usize| {
+        let mut with_work = 0;
+        for _ in 0..count {
+            let work = fixture.update(|window, cx| window.simulate_next_frame(cx));
+            with_work += usize::from(work > 0);
+            fixture.cx.advance_clock(Duration::from_millis(16));
+            // The colour crosses over by the wall's clock.
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        with_work
+    };
+    frames(&mut fixture, 160);
+    assert_eq!(frames(&mut fixture, 30), 0);
+}
+
+#[test]
+fn no_frame_paints_the_artists_picture_across_the_window_and_scrolls_it() {
+    let mut fixture = no_frame_fixture(1280.);
+    seed_cover(&mut fixture, BLUE_COVER, [40, 80, 210]);
+    open_new_artist(&mut fixture, "wide", 10, Some(BLUE_COVER));
+    fixture.wait_for(|window, _| window.try_find("artist-backdrop").is_some());
+    let picture =
+        |fixture: &mut Fixture| fixture.update(|window, _| window.find("artist-backdrop").bounds());
+    let before = picture(&mut fixture);
+    fixture.update(|window, _| {
+        assert_eq!(before.origin, point(px(0.), px(0.)));
+        assert_eq!(before.size.width, window.viewport_size().width);
+        // It ends under the heading of the songs, as New's does.
+        let page = window.find("artist-page").bounds();
+        assert!(before.bottom() > page.top() + px(452.));
+    });
+    let [r, _, b] = page_colour(&mut fixture);
+    assert!(b > r, "the page is blue");
+    wheel(&mut fixture, -120.);
+    let after = picture(&mut fixture);
+    assert!((before.top() - after.top() - px(120.)).abs() < px(1.));
+}
+
+#[test]
+fn no_frame_plays_and_shuffles_the_songs_a_page_lists() {
+    let mut fixture = no_frame_fixture(1280.);
+    load_small_library(&mut fixture);
+    fixture.update(|window, cx| window.click("nav-library", cx));
+    let ids = |tracks: &[model::Track]| -> Vec<String> {
+        let mut ids: Vec<_> = tracks.iter().map(|track| track.source_id.clone()).collect();
+        ids.sort();
+        ids
+    };
+    let expected: Vec<_> = (0..3).map(|index| track(index).source_id).collect();
+    while fixture.backend.commands.try_recv().is_ok() {}
+
+    fixture.update(|window, cx| window.click("liked-songs-play", cx));
+    let Ok(BackendCommand::PlayContext { tracks, index: 0 }) = fixture.backend.commands.try_recv()
+    else {
+        panic!("expected the liked songs");
+    };
+    assert_eq!(tracks[0].source_id, expected[0]);
+    assert_eq!(ids(&tracks), expected);
+
+    fixture.update(|window, cx| window.click("liked-songs-shuffle", cx));
+    assert!(matches!(
+        fixture.backend.commands.try_recv(),
+        Ok(BackendCommand::SetShuffle(true))
+    ));
+    let Ok(BackendCommand::PlayContext { tracks, index: 0 }) = fixture.backend.commands.try_recv()
+    else {
+        panic!("expected the liked songs, shuffled");
+    };
+    assert_eq!(ids(&tracks), expected);
+}
+
 // --- Apple ----------------------------------------------------------------
 
 /// A window in the Apple look, `width` wide, with a small library loaded.
@@ -9230,7 +9407,12 @@ fn collection_requests(
 
 #[test]
 fn the_other_themes_never_ask_for_saved_albums_or_followed_artists() {
-    for style in [ThemeStyle::Classic, ThemeStyle::New, ThemeStyle::Y2k] {
+    for style in [
+        ThemeStyle::Classic,
+        ThemeStyle::New,
+        ThemeStyle::NoFrame,
+        ThemeStyle::Y2k,
+    ] {
         let mut fixture = Fixture::at_width(1280.);
         fixture.update(|window, cx| appearance::Appearance::set_style(style, window, cx));
         load_small_library(&mut fixture);

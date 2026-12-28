@@ -306,6 +306,18 @@ impl Player {
         }
     }
 
+    /// Turns shuffle on for a list about to be played, and gives the list a
+    /// random first song. Shuffle picks only from the songs after the one
+    /// playing, so that song is turned to the front: none is left out.
+    pub(super) fn shuffle_list(&mut self, tracks: &mut [model::Track], cx: &mut Context<Self>) {
+        if !self.shuffle {
+            self.toggle_shuffle(cx);
+        }
+        if !tracks.is_empty() {
+            tracks.rotate_left(fastrand::usize(..tracks.len()));
+        }
+    }
+
     pub(super) fn repeat(&self) -> model::Repeat {
         self.repeat
     }

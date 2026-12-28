@@ -2266,6 +2266,8 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         // A preview with no picture, or scrolled away, has no backdrop to check.
         && preview_choice("PICTURE").as_deref() != Some("none")
         && preview_choice("SCROLL").is_none()
+        // No frame's is the window's, and the window goes on in a gradient.
+        && PREVIEW_STYLE.get() != Some(&ThemeStyle::NoFrame)
     {
         let seam = cx
             .update_window(handle.into(), |_, window, _| {
@@ -2364,10 +2366,16 @@ pub(crate) fn run() {
     // Every scene in another theme: --y2k-preview to target/y2k-review and
     // --new-preview to target/new-review. <PREFIX>_SCENES (comma-separated
     // names), <PREFIX>_WIDTHS and <PREFIX>_ZOOM narrow or change the set, with
-    // the prefix Y2K or NEW.
+    // the prefix Y2K, NEW, NOFRAME or APPLE.
     let preview = [
         ("--y2k-preview", ThemeStyle::Y2k, "Y2K", "y2k-review"),
         ("--new-preview", ThemeStyle::New, "NEW", "new-review"),
+        (
+            "--no-frame-preview",
+            ThemeStyle::NoFrame,
+            "NOFRAME",
+            "no-frame-review",
+        ),
         (
             "--apple-preview",
             ThemeStyle::Apple,
@@ -2393,8 +2401,10 @@ pub(crate) fn run() {
         // New and Apple draw Sonder's own window controls on Windows; the
         // previews show them unless <PREFIX>_CONTROLS=0 asks for the macOS look.
         crate::app::title_bar::force(
-            matches!(style, ThemeStyle::New | ThemeStyle::Apple)
-                && list("CONTROLS").as_deref() != Some("0"),
+            matches!(
+                style,
+                ThemeStyle::New | ThemeStyle::NoFrame | ThemeStyle::Apple
+            ) && list("CONTROLS").as_deref() != Some("0"),
         );
         let mut all = scenes();
         use crate::app::mini_player::Shape;
@@ -2403,7 +2413,7 @@ pub(crate) fn run() {
         all.push(("mini-strip", Scene::Mini(Shape::Strip)));
         all.push(("dial-long", Scene::DialLong));
         all.push(("dial-empty", Scene::DialEmpty));
-        if style == ThemeStyle::Apple {
+        if matches!(style, ThemeStyle::Apple | ThemeStyle::NoFrame) {
             for (name, scene) in [
                 ("apple-home", AppleScene::Home),
                 ("apple-liked", AppleScene::Liked),

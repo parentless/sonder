@@ -9,6 +9,10 @@ pub(super) struct Appearance {
     preference: ThemePreference,
     style: ThemeStyle,
     palette: CadencePalette,
+    /// The palette before No frame gives it the window's colour, and that
+    /// colour once there is one.
+    base: CadencePalette,
+    ground: Option<no_frame::Ground>,
     /// The component library's own font, put back when Y2K is left.
     library_font: Option<SharedString>,
 }
@@ -26,6 +30,8 @@ impl Appearance {
                 preference: preferences.theme,
                 style: preferences.theme_style,
                 palette: palette_for(ThemeStyle::Classic, false),
+                base: palette_for(ThemeStyle::Classic, false),
+                ground: None,
                 library_font: None,
             });
         }
@@ -35,6 +41,29 @@ impl Appearance {
 
     pub(super) fn palette(cx: &App) -> CadencePalette {
         cx.global::<Self>().palette
+    }
+
+    /// The colour No frame's window has now.
+    pub(super) fn ground(cx: &App) -> Option<no_frame::Ground> {
+        cx.global::<Self>().ground
+    }
+
+    /// Gives No frame's window its colour, and every view the palette that goes
+    /// with it. Called as the main window starts to draw, before its views do.
+    pub(super) fn set_ground(ground: no_frame::Ground, cx: &mut App) {
+        let appearance = cx.global::<Self>();
+        if appearance.style != ThemeStyle::NoFrame || appearance.ground == Some(ground) {
+            return;
+        }
+        let palette = no_frame::palette(appearance.base, ground);
+        let appearance = cx.global_mut::<Self>();
+        appearance.ground = Some(ground);
+        appearance.palette = palette;
+        // This also draws every window again, the views kept from the last
+        // frame included.
+        Theme::update(cx, |theme| {
+            apply_palette_to_theme_colors(palette, &mut theme.colors)
+        });
     }
 
     pub(super) fn preference(cx: &App) -> ThemePreference {
@@ -102,6 +131,8 @@ pub(super) fn palette_for(style: ThemeStyle, dark_mode: bool) -> CadencePalette 
         (ThemeStyle::New, false) => new_look::LIGHT,
         (ThemeStyle::Apple, true) => apple::DARK,
         (ThemeStyle::Apple, false) => apple::LIGHT,
+        (ThemeStyle::NoFrame, true) => no_frame::DARK,
+        (ThemeStyle::NoFrame, false) => no_frame::LIGHT,
     }
 }
 
@@ -119,7 +150,11 @@ fn apply_dark_mode(dark_mode: bool, cx: &mut App) {
             .selection_color
             .fill(dark_mode);
     }
-    cx.global_mut::<Appearance>().palette = palette;
+    let appearance = cx.global_mut::<Appearance>();
+    appearance.palette = palette;
+    appearance.base = palette;
+    // The window works its colour out again as it draws.
+    appearance.ground = None;
     let mode = if dark_mode {
         ThemeMode::Dark
     } else {
@@ -171,6 +206,16 @@ fn apply_palette_to_theme_colors(palette: CadencePalette, colors: &mut ThemeColo
     if palette.apple() {
         colors.primary = rgb(palette.accent).into();
         colors.primary_foreground = rgb(palette.accent_glyph).into();
+    }
+    if palette.no_frame() {
+        // Veils, so they go with whatever is behind them.
+        let (ink, thumb) = if palette.dark {
+            (0xFFFFFF, 0.24)
+        } else {
+            (0x000000, 0.24)
+        };
+        colors.scrollbar_thumb = rgb(ink).opacity(thumb).into();
+        colors.scrollbar_thumb_hover = rgb(ink).opacity(thumb * 1.6).into();
     }
     if palette.y2k() {
         colors.primary = rgb(palette.accent).into();

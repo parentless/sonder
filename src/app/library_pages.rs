@@ -23,6 +23,15 @@ impl LibrarySection {
         }
     }
 
+    /// Its Play and its Shuffle, in No frame.
+    fn play_ids(self) -> [&'static str; 2] {
+        match self {
+            Self::LikedSongs => ["liked-songs-play", "liked-songs-shuffle"],
+            Self::Recent => ["recent-play", "recent-shuffle"],
+            Self::LocalFiles => ["local-files-play", "local-files-shuffle"],
+        }
+    }
+
     fn list_id(self) -> &'static str {
         match self {
             Self::LikedSongs => "liked-tracks",
@@ -491,7 +500,56 @@ impl LibraryTracksPage {
                 div().children(actions),
             );
         }
+        if palette.no_frame() {
+            // Under the title, with the page's own tools at the right.
+            let listed = self.searched(tracks);
+            let shuffled = listed.clone();
+            let [play_id, shuffle_id] = section.play_ids();
+            let buttons = (!listed.is_empty()).then(|| {
+                components::play_and_shuffle(
+                    palette,
+                    (play_id, "Play these songs"),
+                    (shuffle_id, "Shuffle these songs"),
+                    false,
+                    cx.listener(move |this, _, _, cx| this.play(&listed, false, cx)),
+                    cx.listener(move |this, _, _, cx| this.play(&shuffled, true, cx)),
+                )
+            });
+            return components::page_heading(palette, section.title(), detail)
+                .flex_col()
+                .items_stretch()
+                .gap_4()
+                .when(buttons.is_some() || actions.is_some(), |heading| {
+                    heading.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .children(buttons.into_iter().flatten()),
+                            )
+                            .children(actions),
+                    )
+                });
+        }
         components::page_heading(palette, section.title(), detail).children(actions)
+    }
+
+    /// Plays the songs the page lists, as they are or shuffled.
+    fn play(&mut self, tracks: &Arc<[model::Track]>, shuffled: bool, cx: &mut Context<Self>) {
+        let mut tracks = tracks.to_vec();
+        services::AppServices::player(cx).update(cx, |player, cx| {
+            if shuffled {
+                player.shuffle_list(&mut tracks, cx);
+            }
+            player.play_context(tracks, 0, cx)
+        });
     }
 
     /// One item of the scrolling page: the heading, the column titles, a

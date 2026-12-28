@@ -1300,7 +1300,7 @@ impl Render for HomePage {
             .size_full()
             .relative()
             .min_h_0()
-            .bg(rgb(palette.surface))
+            .bg(palette.page_fill())
             .text_color(rgb(palette.text))
             .child(
                 div()

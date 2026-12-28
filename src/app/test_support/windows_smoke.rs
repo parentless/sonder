@@ -668,10 +668,24 @@ async fn script(target: Target, mut probe: super::BackendProbe, cx: &mut AsyncAp
     );
     target.shot("apple-window");
     target.apple_hit_tests(cx);
+    target.set_style(cx, ThemeStyle::NoFrame);
+    Target::wait(cx).await;
+    let (window, client) = (window_rect(hwnd), client_rect(hwnd));
+    check(
+        "No frame keeps the system title bar hidden",
+        client.top == window.top && show_rect(window) == show_rect(outer),
+        format!("window top {}, client top {}", window.top, client.top),
+    );
+    target.expect_element(cx, "window-maximize", HTMAXBUTTON);
+    target.shot("no-frame-window");
     target.set_style(cx, ThemeStyle::New);
     Target::wait(cx).await;
 
     artist_photo_join(&target, &mut probe, cx).await;
+    // The same page with its picture behind the whole window.
+    target.set_style(cx, ThemeStyle::NoFrame);
+    Target::wait(cx).await;
+    target.shot("no-frame-artist");
 
     // Last: the close button.
     let at = target.centre(cx, "window-close");

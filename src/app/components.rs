@@ -5,6 +5,7 @@
 //! the appearance resolved for the frame it is rendering.
 
 use super::*;
+use gpui_kit::TestSupportExt as _;
 
 /// A centred dialog over a dimmed window. Pressing the dim area calls `close`.
 ///
@@ -494,6 +495,119 @@ pub(super) fn play_circle(palette: CadencePalette, id: impl Into<ElementId>) -> 
         glyph,
         palette.on_fill(palette.surface),
     ))
+}
+
+/// How tall New's Play is, and how wide its Shuffle.
+pub(super) const PLAY_ACTION_SIZE: Rems = Rems(3.);
+
+/// The row New's Play and Shuffle stand in.
+pub(super) fn play_actions(loading: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .when(loading, |row| row.opacity(0.45))
+}
+
+/// New's Play, a pill, or the round Shuffle beside it, at the head of a page.
+pub(super) struct PlayAction {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub shuffle: bool,
+    /// Held in place but off, until there are songs.
+    pub loading: bool,
+}
+
+impl PlayAction {
+    pub(super) fn button(
+        self,
+        palette: CadencePalette,
+        on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let Self {
+            id,
+            label,
+            shuffle,
+            loading,
+        } = self;
+        let is_primary = !shuffle;
+        let shape = |button: Stateful<Div>| {
+            button
+                .h(PLAY_ACTION_SIZE)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .map(|button| {
+                    if is_primary {
+                        button.px_6().gap(Rems(0.4375))
+                    } else {
+                        button.w(PLAY_ACTION_SIZE)
+                    }
+                })
+        };
+        let (glyph, ink) = if is_primary {
+            (CadenceIcon::Play, palette.on_accent)
+        } else {
+            (CadenceIcon::Shuffle, palette.text_primary)
+        };
+        let face = |button: Stateful<Div>| {
+            button
+                .text_color(rgb(ink))
+                .text_size(Rems(0.9375))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(icon(glyph, tokens::CONTROL_ICON, ink))
+                .when(is_primary, |button| button.child("Play"))
+        };
+        if loading {
+            let button = shape(div().id(id))
+                .role(gpui_kit::Role::Button)
+                // GPUI has no disabled state to report, so the name says it.
+                .aria_label(format!("{label}, unavailable"));
+            let button = if is_primary {
+                new_look::primary(button, palette)
+            } else {
+                new_look::secondary(button, palette)
+            };
+            face(button)
+        } else {
+            let button = new_look::button(shape(filled_button(palette, id)), palette, is_primary)
+                .aria_label(label)
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                })
+                .on_click(on_click);
+            face(button)
+        }
+    }
+}
+
+/// No frame's two buttons at the head of a list, each an id and a label.
+pub(super) fn play_and_shuffle(
+    palette: CadencePalette,
+    play: (&'static str, &'static str),
+    shuffle: (&'static str, &'static str),
+    loading: bool,
+    on_play: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    on_shuffle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> [AnyElement; 2] {
+    let action = |(id, label), shuffle| PlayAction {
+        id,
+        label,
+        shuffle,
+        loading,
+    };
+    let dim = move |button: Stateful<Div>| {
+        button
+            .when(loading, |button| button.opacity(0.45))
+            .test_support()
+            .into_any_element()
+    };
+    [
+        dim(action(play, false).button(palette, on_play)),
+        dim(action(shuffle, true).button(palette, on_shuffle)),
+    ]
 }
 
 /// The fill of a primary control: Classic's solid ink with its own `hover`, or
@@ -1036,6 +1150,12 @@ fn shaped_artwork(
     shape: CoverShape,
 ) -> gpui_kit::AnyElement {
     let flush_right = shape == CoverShape::FlushRight;
+    // Without a cover, a tile. No frame's is of the window's colour.
+    let empty = rgb(if palette.no_frame() {
+        palette.control
+    } else {
+        palette.selection
+    });
     let artwork_size = if palette.y2k() {
         tokens::ArtworkSize {
             radius: match shape {
@@ -1118,20 +1238,18 @@ fn shaped_artwork(
                         } else {
                             // A placeholder replaces the missing image; it is
                             // never an extra opaque quad behind a loaded cover.
-                            window.paint_quad(
-                                gpui_kit::fill(bounds, rgb(palette.selection)).corner_radii(
-                                    if flush_right {
-                                        gpui_kit::Corners {
-                                            top_left: radius,
-                                            top_right: gpui_kit::px(0.),
-                                            bottom_right: gpui_kit::px(0.),
-                                            bottom_left: radius,
-                                        }
-                                    } else {
-                                        gpui_kit::Corners::all(radius)
-                                    },
-                                ),
-                            );
+                            window.paint_quad(gpui_kit::fill(bounds, empty).corner_radii(
+                                if flush_right {
+                                    gpui_kit::Corners {
+                                        top_left: radius,
+                                        top_right: gpui_kit::px(0.),
+                                        bottom_right: gpui_kit::px(0.),
+                                        bottom_left: radius,
+                                    }
+                                } else {
+                                    gpui_kit::Corners::all(radius)
+                                },
+                            ));
                         }
                     },
                 )
@@ -1143,7 +1261,7 @@ fn shaped_artwork(
             .into_any_element()
     } else {
         frame
-            .bg(rgb(palette.selection))
+            .bg(empty)
             .flex()
             .items_center()
             .justify_center()
@@ -1191,6 +1309,13 @@ pub(super) fn page_title(palette: CadencePalette, title: impl Into<SharedString>
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .text_color(rgb(palette.text_primary))
         .map(|heading| heading_face(heading, palette))
+        // No frame has no card to lead the eye, so its titles do.
+        .when(palette.no_frame(), |title| {
+            title
+                .text_size(Rems(3.))
+                .line_height(Rems(3.5))
+                .font_weight(gpui_kit::FontWeight::BOLD)
+        })
         .child(title.into())
 }
 
@@ -1202,10 +1327,23 @@ pub(super) fn hero_title(
     title: impl Into<SharedString>,
     window: &Window,
 ) -> Div {
-    page_title(palette, title).when(
-        palette.y2k() && is_compact_content_layout(window),
-        |title| title.font_family(y2k::FONT),
-    )
+    let title = title.into();
+    // No frame sets a short name largest, and a long one so that it fits the
+    // room beside the cover.
+    let size = match (title.chars().count(), is_compact_content_layout(window)) {
+        _ if no_frame::is_tight(window) => 2.,
+        (0..=14, false) => 4.,
+        (0..=24, false) | (0..=14, true) => 3.,
+        _ => 2.5,
+    };
+    page_title(palette, title)
+        .when(
+            palette.y2k() && is_compact_content_layout(window),
+            |title| title.font_family(y2k::FONT),
+        )
+        .when(palette.no_frame(), |title| {
+            title.text_size(Rems(size)).line_height(Rems(size * 1.125))
+        })
 }
 
 /// The subtitle line under a page title.

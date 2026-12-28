@@ -307,7 +307,7 @@ impl MiniPlayer {
 
 impl Render for MiniPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = appearance::Appearance::palette(cx);
+        let mut palette = appearance::Appearance::palette(cx);
         let (track, playing, position_ms) = {
             let player = self.player.read(cx);
             (
@@ -316,6 +316,11 @@ impl Render for MiniPlayer {
                 player.position_ms(cx.background_executor().now()),
             )
         };
+        if palette.no_frame() {
+            // The main window may be on a page of another colour.
+            let cover = track.as_ref().and_then(|track| track.artwork_url.clone());
+            palette = no_frame::cover_palette(palette, cover.as_deref(), window, cx);
+        }
         let duration_ms = track.as_ref().map_or(0, |track| track.duration_ms);
         let title: SharedString = track
             .as_ref()
@@ -324,7 +329,6 @@ impl Render for MiniPlayer {
             .as_ref()
             .map_or("".into(), |track| track.artist.clone());
         let artwork_url = track.as_ref().and_then(|track| track.artwork_url.clone());
-        let _ = window;
 
         let root = div()
             .id("mini-player")

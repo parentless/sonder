@@ -1913,6 +1913,8 @@ impl Sidebar {
             .map(|fill| {
                 if palette.y2k() {
                     fill.child(y2k::brand_mark(palette, BRAND_LOGO_SIZE))
+                } else if palette.no_frame() {
+                    fill.child(no_frame::brand_mark(palette, BRAND_LOGO_SIZE))
                 } else {
                     fill.child(
                         img(self.brand_mark.clone())

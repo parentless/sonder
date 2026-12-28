@@ -133,7 +133,7 @@ fn shown_chroma(lightness: f32, chroma: f32, hue: f32) -> f32 {
 
 /// The colour of that lightness and hue, with as much of the chroma as the
 /// screen can show.
-fn from_oklch(lightness: f32, chroma: f32, hue: f32) -> u32 {
+pub(super) fn from_oklch(lightness: f32, chroma: f32, hue: f32) -> u32 {
     let chroma = shown_chroma(lightness, chroma, hue);
     linear_rgb(lightness, chroma, hue)
         .iter()
@@ -266,17 +266,39 @@ const DARK: f32 = 0.06;
 /// mode, with half of it or more near black. The picture is blue first, as GPUI
 /// holds it.
 pub(super) fn words_need_more_wash(banner: &RenderImage, dark: bool) -> bool {
-    let size = banner.size(0);
+    // The left 40% of the picture, middle half of its height.
+    let (against, of) = close_to_words(banner, (0, 40), (25, 75), dark);
+    against * if dark { 4 } else { 2 } >= of
+}
+
+/// How much of a picture's top edge, 0 to 1, is too close to the colour of the
+/// words and buttons No frame has there.
+pub(super) fn top_against_words(picture: &RenderImage, dark: bool) -> f32 {
+    let (against, of) = close_to_words(picture, (0, 100), (0, 20), dark);
+    against as f32 / of.max(1) as f32
+}
+
+/// Samples the part of `picture` between two widths and two heights, in
+/// percent: how many are too bright under light words, or too dark under dark
+/// ones, and of how many.
+fn close_to_words(
+    picture: &RenderImage,
+    (left, right): (usize, usize),
+    (top, bottom): (usize, usize),
+    dark: bool,
+) -> (usize, usize) {
+    let size = picture.size(0);
     let (width, height) = (size.width.0 as usize, size.height.0 as usize);
-    let Some(bytes) = banner.as_bytes(0) else {
-        return false;
-    };
     let (across, down) = (24, 12);
-    let against = (0..across * down)
+    let of = across * down;
+    let Some(bytes) = picture.as_bytes(0) else {
+        return (0, of);
+    };
+    let against = (0..of)
         .filter(|sample| {
-            // The left 40% of the picture, middle half of its height.
-            let x = width * (sample % across) * 2 / (across * 5);
-            let y = height / 4 + height * (sample / across) / (down * 2);
+            let x =
+                width * left / 100 + width * (right - left) * (sample % across) / (across * 100);
+            let y = height * top / 100 + height * (bottom - top) * (sample / across) / (down * 100);
             let at = (y * width + x) * 4;
             bytes.get(at..at + 3).is_some_and(|bgr| {
                 let channel = |at: usize| linear(u32::from(bgr[at]));
@@ -289,7 +311,7 @@ pub(super) fn words_need_more_wash(banner: &RenderImage, dark: bool) -> bool {
             })
         })
         .count();
-    against * if dark { 4 } else { 2 } >= across * down
+    (against, of)
 }
 
 /// The wash's strength across it and down it, as the design draws it.

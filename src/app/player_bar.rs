@@ -650,7 +650,10 @@ impl PlayerBar {
             .gap_6()
             .px_6()
             .map(|bar| {
-                if palette.new_look() {
+                if palette.no_frame() {
+                    // On the window's own colour.
+                    bar
+                } else if palette.new_look() {
                     // Part of the frame, with no line above it.
                     bar.bg(rgb(palette.canvas))
                 } else {
@@ -1343,7 +1346,11 @@ impl QueueDrawer {
                 .pt_6()
                 .px_4()
                 .rounded(px(new_look::CARD_RADIUS))
-                .bg(rgb(palette.surface))
+                .bg(if palette.no_frame() {
+                    no_frame::panel(palette)
+                } else {
+                    rgb(palette.surface)
+                })
                 .child(header(Rems(1.875), gpui_kit::FontWeight::SEMIBOLD, cx).px_2())
                 .child(components::section_label(palette, "Now playing").px_2())
                 .child(self.tracks.clone())
@@ -1373,6 +1380,8 @@ impl QueueDrawer {
                             y2k::PANEL_INSET.to_pixels(window.rem_size())
                                 - px(lyrics_view::PANEL_SLIDE * (1. - arrival)),
                         )
+                } else if palette.no_frame() {
+                    no_frame::drawer(drawer, palette)
                 } else {
                     drawer
                         .border_l_1()

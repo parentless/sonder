@@ -4,6 +4,7 @@ use gpui_kit::base::ElementExt as _;
 use chrome::ToolbarEvent;
 
 mod apple_shell;
+mod no_frame_shell;
 use router::Router;
 
 /// The window's root: it owns where the listener is, composes the views around
@@ -40,6 +41,8 @@ pub(super) struct Workspace {
     walking_history: bool,
     /// Apple's header colour, gliding between covers.
     tint: apple::TintFade,
+    /// No frame's window colour, crossing over from page to page.
+    window_colour: no_frame::WindowColour,
     pub(super) player_bar: Entity<player_bar::PlayerBar>,
     pub(super) queue_drawer: Entity<player_bar::QueueDrawer>,
     pub(super) lyrics: Entity<lyrics_view::LyricsPane>,
@@ -539,6 +542,7 @@ impl Workspace {
             history: Default::default(),
             walking_history: false,
             tint: Default::default(),
+            window_colour: Default::default(),
             player_bar,
             queue_drawer,
             lyrics,
@@ -801,6 +805,8 @@ impl Workspace {
 // the image cache.
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Before anything reads the palette, which goes by it.
+        self.colour_window(window, cx);
         let palette = appearance::Appearance::palette(cx);
         let own_controls = title_bar::own_window_controls(palette.style);
         let compact_layout = is_compact_content_layout(window);
@@ -908,6 +914,7 @@ impl Render for Workspace {
             .bg(rgb(palette.canvas))
             .font_family(y2k::font_family(palette))
             .text_color(rgb(palette.text))
+            .children(self.window_backdrop(palette, window, cx))
             .child(smooth_scroll::input(self.wheel_scroll.clone()))
             // Painted first, so whatever takes a click above it can block it.
             .when(own_controls, |root| {
@@ -933,7 +940,10 @@ impl Render for Workspace {
                     .flex()
                     .flex_col()
                     // Y2K's sheet is already painted underneath.
-                    .when(!palette.y2k(), |body| body.bg(rgb(palette.surface)))
+                    // No frame's window has the page's colour.
+                    .when(!palette.y2k() && !palette.no_frame(), |body| {
+                        body.bg(rgb(palette.surface))
+                    })
                     // A margin of one pixel leaves the sheet's edge showing.
                     .when(palette.y2k(), |body| body.mt(px(1.)).mx(px(1.)))
                     // New's toolbar is in the frame, never on the page.
@@ -945,7 +955,11 @@ impl Render for Workspace {
                             .flex_1()
                             .min_h_0()
                             .overflow_hidden()
-                            .child(self.page()),
+                            // No frame's lyrics have no fill to cover it with.
+                            .when(
+                                !palette.no_frame() || lyrics_view != Some(LyricsView::Page),
+                                |body| body.child(self.page()),
+                            ),
                     )
                     // Y2K's page fades out above the player instead of being cut.
                     .when(palette.y2k(), |body| body.child(y2k::page_fade(palette)))
@@ -984,13 +998,15 @@ impl Render for Workspace {
                         .flex()
                         .overflow_hidden()
                         .child(page);
+                    // No frame has no card to round.
+                    let corners = || (!palette.no_frame()).then(|| new_look::card_corners(palette));
                     let cards = div()
                         .flex_1()
                         .min_h_0()
                         .mr(new_look::CARD_MARGIN)
                         .flex()
                         .gap(new_look::CARD_MARGIN)
-                        .child(panels(card).child(new_look::card_corners(palette)))
+                        .child(panels(card).children(corners()))
                         .when(queue_beside, |cards| {
                             cards.child(
                                 div()
@@ -999,7 +1015,7 @@ impl Render for Workspace {
                                     .w(new_look::QUEUE_CARD_WIDTH)
                                     .min_h_0()
                                     .child(self.queue_drawer.clone())
-                                    .child(new_look::card_corners(palette)),
+                                    .children(corners()),
                             )
                         });
                     let column = div()

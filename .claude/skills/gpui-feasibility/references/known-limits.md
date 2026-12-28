@@ -85,3 +85,19 @@ Checked 2026-11-24 unless a row says otherwise.
   handler and render). Both must branch on the same themes.
 - Drawn-over-everything controls (window buttons) are a separate view from the
   row under them: give them their colour and position from the same state.
+
+## Learned building No frame (2026-12-27)
+
+- One color for the whole window is cheap: change the global palette at the top
+  of the root's render, before any child reads it, and every page follows. Step
+  the fade there too, and ask for frames only while it runs.
+- `Theme::update` refreshes every window. Skip it when the colors are the same.
+- A picture that spans the window belongs to the root, not the page: a page is
+  clipped to its own box. Move it with the page list's scroll offset.
+- A see-through fill over its own shadow shows the shadow. Controls that sit on
+  the color need a shadow outside their edge only, or none.
+- With no card behind it, a page cuts a cover's shadow off as a visible straight
+  line at its edge. Keep the shadow smaller than the page's padding.
+- A bright photo hides white words and window buttons. Measure the picture's top
+  (`artist_art::top_against_words`) and darken only as much as it needs.
+- The brand PNG has a black tile baked in. On a color, draw the rings instead.

@@ -42,10 +42,12 @@ fn forced() -> bool {
 }
 
 /// Whether the main window has Sonder's own controls in place of the system's
-/// title bar: New and Apple on Windows.
+/// title bar: New, No frame and Apple on Windows.
 pub(super) fn own_window_controls(style: ThemeStyle) -> bool {
-    matches!(style, ThemeStyle::New | ThemeStyle::Apple)
-        && (cfg!(target_os = "windows") || forced())
+    matches!(
+        style,
+        ThemeStyle::New | ThemeStyle::NoFrame | ThemeStyle::Apple
+    ) && (cfg!(target_os = "windows") || forced())
 }
 
 /// The room the toolbar keeps free for the controls and the gap before them.

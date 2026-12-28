@@ -31,6 +31,8 @@ pub enum ThemeStyle {
     New,
     /// A bright window with the library down its side.
     Apple,
+    /// New without its frame: one colour, from the music, fills the window.
+    NoFrame,
 }
 
 /// Spotify's three streaming bitrates. Very high is the default.
@@ -510,6 +512,7 @@ impl Store {
             Some("y2k") => ThemeStyle::Y2k,
             Some("new") => ThemeStyle::New,
             Some("apple") => ThemeStyle::Apple,
+            Some("no-frame") => ThemeStyle::NoFrame,
             _ => ThemeStyle::Classic,
         };
         let autoplay = self.preference("autoplay")?.as_deref() != Some("false");
@@ -828,6 +831,7 @@ impl Store {
             ThemeStyle::Y2k => "y2k",
             ThemeStyle::New => "new",
             ThemeStyle::Apple => "apple",
+            ThemeStyle::NoFrame => "no-frame",
         };
         self.set_preference("theme_style", value)
     }
@@ -1819,6 +1823,7 @@ mod tests {
             super::ThemeStyle::Y2k,
             super::ThemeStyle::New,
             super::ThemeStyle::Apple,
+            super::ThemeStyle::NoFrame,
             super::ThemeStyle::Classic,
         ] {
             Store::open(&path).unwrap().set_theme_style(style).unwrap();
