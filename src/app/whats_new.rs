@@ -47,7 +47,7 @@ const MONTHS: &[Month] = &[
                         version: "0.8.118",
                         notes: &[Note(
                             Fixed,
-                            "No frame theme: a faint line no longer shows down the window beside the sidebar.",
+                            "No frame theme: faint lines no longer show between the sidebar and the page.",
                         )],
                     },
                     Release {

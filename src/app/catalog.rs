@@ -4595,17 +4595,15 @@ fn detail_cover(
     };
     // No pale glow behind the cover: spread this wide and this faint, a screen
     // has too few brightness steps to draw it, and it shows as rings.
-    let shadows = vec![
-        layer(1., 2., 0x00000040),
-        layer(8., 16., 0x00000040),
-        if palette.no_frame() {
-            // The page is cut off where its card would be, and here that shows:
-            // the shadow has to end before it.
-            layer(14., 24., 0x00000055)
-        } else {
-            layer(24., 48., 0x00000055)
-        },
-    ];
+    let (mid, wide) = if palette.no_frame() {
+        // The page is cut off where its card would be, and with no card there
+        // the cut shows as a line. A shadow reaches nearly three times its
+        // blur, so these end inside the page's margin.
+        (layer(6., 9., 0x00000040), layer(12., 12., 0x00000055))
+    } else {
+        (layer(8., 16., 0x00000040), layer(24., 48., 0x00000055))
+    };
+    let shadows = vec![layer(1., 2., 0x00000040), mid, wide];
     div()
         .relative()
         .flex_none()

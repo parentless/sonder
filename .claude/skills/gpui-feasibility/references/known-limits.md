@@ -97,7 +97,9 @@ Checked 2026-11-24 unless a row says otherwise.
 - A see-through fill over its own shadow shows the shadow. Controls that sit on
   the color need a shadow outside their edge only, or none.
 - With no card behind it, a page cuts a cover's shadow off as a visible straight
-  line at its edge. Keep the shadow smaller than the page's padding.
+  line at its edge. Keep the shadow smaller than the page's padding. `blur_radius` is
+  the gaussian's sigma: a shadow reaches nearly three times that, so a 32 px
+  margin holds a blur of 12.
 - A bright photo hides white words and window buttons. Measure the picture's top
   (`artist_art::top_against_words`) and darken only as much as it needs.
 - The brand PNG has a black tile baked in. On a color, draw the rings instead.
